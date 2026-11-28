@@ -1904,7 +1904,7 @@ function wireCoopLobby() {
     // Gang Wars and Frag-Game Teams: player-created teams, with gang sides where the map has gangs.
     const names = [...new Set([...crews.map((c) => c.name), ...known.map((c) => c.name)])];
     $('coop-crew-list').replaceChildren(...names.map((n) => Object.assign(document.createElement('option'), { value: n })));
-    // Gang Wars: the crews as cards. Anyone joins or switches with a click (or types a new crew name);
+    // Team modes: the crews as cards. Anyone joins or switches with a click (or types a new team name);
     // the crew's own members pick its gang. Nothing is assigned for them.
     const myId = lobby ? lobby.t.id : null;
     const mine = lobby ? (lobby.players.find((p) => p.id === myId) || {}).crew : '';
@@ -1918,26 +1918,28 @@ function wireCoopLobby() {
       row.append(name);
       const member = c.name === mine;
       const gangs = GANGS[s.district] || [];
-      if (gangs.length && (member || host)) {
-        const pick = document.createElement('select');
-        pick.append(Object.assign(document.createElement('option'), { value: '', textContent: 'Pick a gang…' }));
-        for (const [code, label] of gangs) {
-          const held = taken.has(code) && c.side !== code;
-          pick.append(Object.assign(document.createElement('option'), { value: code, textContent: held ? `${label} (taken)` : label, disabled: held }));
+      if (gangs.length) {
+        if (member || host) {
+          const pick = document.createElement('select');
+          pick.append(Object.assign(document.createElement('option'), { value: '', textContent: 'Pick a gang…' }));
+          for (const [code, label] of gangs) {
+            const held = taken.has(code) && c.side !== code;
+            pick.append(Object.assign(document.createElement('option'), { value: code, textContent: held ? label + ' (taken)' : label, disabled: held }));
+          }
+          pick.value = c.side || '';
+          pick.addEventListener('change', () => (member ? lobby.pickSide(pick.value) : lobby.setSettings({ sides: { ...lobby.settings.sides, [c.name]: pick.value || undefined } })));
+          row.append(pick);
+        } else {
+          const gang = document.createElement('span');
+          gang.textContent = c.gang ? 'sides with ' + c.gang : 'has not picked a gang';
+          row.append(gang);
         }
-        pick.value = c.side || '';
-        pick.addEventListener('change', () => (member ? lobby.pickSide(pick.value) : lobby.setSettings({ sides: { ...lobby.settings.sides, [c.name]: pick.value || undefined } })));
-        row.append(pick);
-      } else {
-        const gang = document.createElement('span');
-        gang.textContent = gangs.length ? (c.gang ? `sides with ${c.gang}` : 'has not picked a gang') : 'No gangs on this map';
-        row.append(gang);
       }
       const who = document.createElement('span');
       who.className = 'who';
-      const saved = known.find((k) => k.name.toLowerCase() === c.name.toLowerCase());
+      const saved = s.mode === 'wars' ? known.find((k) => k.name.toLowerCase() === c.name.toLowerCase()) : null;
       who.textContent = lobby.players.filter((p) => p.crew === c.name).map((p) => p.name).join(', ') +
-        (saved ? ` · reputation ${saved.reputation}, ${saved.wins} wins` : ' · new crew');
+        (s.mode === 'wars' ? (saved ? ' · reputation ' + saved.reputation + ', ' + saved.wins + ' wins' : ' · new crew') : '');
       row.append(who);
       const button = document.createElement('button');
       button.type = 'button';
@@ -1950,7 +1952,7 @@ function wireCoopLobby() {
     if (loners.length) {
       const note = document.createElement('p');
       note.className = 'mode-help';
-      note.textContent = `No crew yet: ${loners.join(', ')}. Join a crew above, or type a new crew name.`;
+      note.textContent = 'No ' + (s.mode === 'teamffa' ? 'team' : 'crew') + ' yet: ' + loners.join(', ') + '. Join one above, or type a new name.';
       cards.push(note);
     }
     $('coop-crews').replaceChildren(...cards);
