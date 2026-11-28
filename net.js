@@ -14,7 +14,7 @@
 //                     Works on every network.
 //   LocalTransport  - BroadcastChannel between tabs of this browser (testing).
 //
-// Lobby protocol (JSON): hello {name, crew}, crew {crew} (a player's saved team or crew),
+// Lobby protocol (JSON): hello {name}, crew {crew} (a player's Gang Wars crew),
 // roster {players: [{id, name, crew}], settings} from the
 // host, start {district, players: [{id, name}], delay, friendlyFire} from the host, loaded (a
 // player's game files are ready) and go (everyone's are) for entering the
@@ -630,17 +630,12 @@ export const hostPacedDelayFor = (rttMs) => Math.min(8, Math.max(1, Math.ceil((r
  * host is whoever created the room; slots follow join order (host = 0).
  */
 export class CoopLobby {
-  constructor(transport, { name, host, onChange, onStart, crew = '', teamRoster = {} }) {
+  constructor(transport, { name, host, onChange, onStart }) {
     this.t = transport;
     this.name = name;
     this.host = host;
     this.hostId = host ? transport.id : null;
-    // The host remembers the room's team assignments by player name between rounds.
-    this.teamRoster = host && teamRoster && typeof teamRoster === 'object' && !Array.isArray(teamRoster)
-      ? { ...teamRoster } : {};
-    const ownCrew = cleanCrew(this.teamRoster[String(name || '').toLowerCase()] || crew);
-    this.players = host ? [{ id: transport.id, name, crew: ownCrew }] : [];
-    if (host && name && ownCrew) this.teamRoster[String(name).toLowerCase()] = ownCrew;
+    this.players = host ? [{ id: transport.id, name }] : [];
     this.onChange = onChange;
     this.onStart = onStart;
     this.started = false;
@@ -669,7 +664,7 @@ export class CoopLobby {
     this.loaded = new Set(); // host: players whose game files are ready
     this.gone = new Set();   // players who left after the start
     this.go = () => {};      // game messages that arrived before this player's game was ready
-    transport.onPeerJoined = (id) => { if (!this.host) this.t.send(id, { lobby: 'hello', name: this.name, crew: cleanCrew(crew) }); };
+    transport.onPeerJoined = (id) => { if (!this.host) this.t.send(id, { lobby: 'hello', name: this.name }); };
     transport.onPeerLeft = (id) => this.left(id);
     transport.onMessage = (from, data) => this.message(from, data);
     transport.join();
@@ -696,12 +691,7 @@ export class CoopLobby {
     if (!data || !data.lobby) return;
     if (data.lobby === 'hello' && this.host && !this.started) {
       if (!this.players.some((p) => p.id === from) && this.players.length < roomSize(this.settings)) {
-        const name = String(data.name || 'Player').slice(0, 16);
-        const remembered = this.teamRoster[name.toLowerCase()];
-        const crew = cleanCrew(remembered || data.crew);
-        const player = { id: from, name, crew };
-        this.players.push(player);
-        if (crew) this.rememberCrew(player);
+        this.players.push({ id: from, name: String(data.name || 'Player').slice(0, 16), crew: '' });
       }
       this.broadcastRoster();
     } else if (data.lobby === 'hello' && this.host && this.started) {
@@ -716,7 +706,7 @@ export class CoopLobby {
       this.onChange();
     } else if (data.lobby === 'crew' && this.host && !this.started) {
       const p = this.players.find((pl) => pl.id === from);
-      if (p) { p.crew = cleanCrew(data.crew); this.rememberCrew(p); this.broadcastRoster(); }
+      if (p) { p.crew = cleanCrew(data.crew); this.broadcastRoster(); }
     } else if (data.lobby === 'side' && this.host && !this.started && typeof data.side === 'string') {
       this.applySide(from, data.side);
     } else if (data.lobby === 'roster' && !this.host) {
@@ -754,20 +744,12 @@ export class CoopLobby {
     this.onChange();
   }
 
-  /** Remember a player's team by display name so it can be restored in the next round. */
-  rememberCrew(player) {
-    const key = String(player.name || '').trim().toLowerCase();
-    if (!key) return;
-    if (player.crew) this.teamRoster[key] = player.crew;
-    else delete this.teamRoster[key];
-  }
-
-  /** This player's team/crew (a name; players with the same name are one team). */
+  /** This player's Gang Wars crew (a name; players with the same name are one crew). */
   setCrew(name) {
     const crew = cleanCrew(name);
     if (this.host) {
       const me = this.players.find((p) => p.id === this.t.id);
-      if (me) { me.crew = crew; this.rememberCrew(me); }
+      if (me) me.crew = crew;
       this.broadcastRoster();
     } else if (this.hostId) {
       this.t.send(this.hostId, { lobby: 'crew', crew });
