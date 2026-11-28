@@ -1973,7 +1973,7 @@ function wireCoopLobby() {
       cards.push(note);
     }
     $('coop-crews').replaceChildren(...cards);
-    if (lobby && !crewSent && savedCrew && !lobby.host && lobby.hostId) { crewSent = true; lobby.setCrew(savedCrew); }
+    if (lobby && !crewSent && savedCrew && (lobby.host || lobby.hostId)) { crewSent = true; lobby.setCrew(savedCrew); }
     $('coop-start').hidden = !host;
     const why = host ? lobby.startProblem() : '';
     $('coop-start').disabled = !!why;
