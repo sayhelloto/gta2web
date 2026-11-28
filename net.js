@@ -636,8 +636,8 @@ export class CoopLobby {
     this.host = host;
     this.hostId = host ? transport.id : null;
     // The host remembers the room's team assignments by player name between rounds.
-    this.teamRoster = Object.assign(Object.create(null),
-      host && teamRoster && typeof teamRoster === 'object' && !Array.isArray(teamRoster) ? teamRoster : {});
+    this.teamRoster = host && teamRoster && typeof teamRoster === 'object' && !Array.isArray(teamRoster)
+      ? { ...teamRoster } : {};
     const ownCrew = cleanCrew(this.teamRoster[String(name || '').toLowerCase()] || crew);
     this.players = host ? [{ id: transport.id, name, crew: ownCrew }] : [];
     if (host && name && ownCrew) this.teamRoster[String(name).toLowerCase()] = ownCrew;
