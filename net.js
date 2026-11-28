@@ -108,7 +108,9 @@ export const GANGS = Object.assign(Object.create(null), {
 });
 
 // Match modes: free roam (co-op), Gang Wars (crews), free-for-all (the original frag game).
-export const MODES = { roam: 'Free Roam', wars: 'Gang Wars', ffa: 'Frag Game', points: 'Points Game', tag: 'Tag Game' };
+export const MODES = { roam: 'Free Roam', wars: 'Gang Wars', ffa: 'Frag Game', teamffa: 'Frag-Game Teams', points: 'Points Game', tag: 'Tag Game' };
+
+const TEAM_COLOURS = ['#4fc3ff', '#ff6b6b', '#7ee081', '#c792ff', '#ffa94d', '#ff7ad9'];
 
 const cleanCrew = (name) => String(name || '').replace(/[^\p{L}\p{N} _.'-]/gu, '').trim().slice(0, 16);
 
@@ -767,16 +769,18 @@ export class CoopLobby {
    * picks one; never assigned for it). Two crews cannot hold the same gang: the first keeps it.
    */
   crews() {
-    const gangs = GANGS[this.settings.district] || GANGS.downtown;
+    // Teams exist on every map. Gang sides are an optional map-specific addition.
+    const gangs = GANGS[this.settings.district] || [];
     const names = [...new Set(this.players.map((p) => p.crew).filter(Boolean))];
     const taken = new Set();
-    return names.map((name) => {
-      let side = this.settings.sides[name] || null;
+    return names.map((name, index) => {
+      let side = gangs.length ? (this.settings.sides[name] || null) : null;
       if (side && (!gangs.some(([code]) => code === side) || taken.has(side))) side = null;
       if (side) taken.add(side);
       const gang = side ? gangs.find(([code]) => code === side) : null;
       return {
-        name, side, gang: gang ? gang[1] : null, colour: gang ? gang[2] : '#8a8a8a',
+        name, side, gang: gang ? gang[1] : null,
+        colour: gang ? gang[2] : TEAM_COLOURS[index % TEAM_COLOURS.length],
         members: this.players.filter((p) => p.crew === name).map((p) => p.id),
       };
     });
@@ -794,7 +798,7 @@ export class CoopLobby {
   applySide(from, side) {
     const p = this.players.find((pl) => pl.id === from);
     if (!p || !p.crew) return;
-    const gangs = GANGS[this.settings.district] || GANGS.downtown;
+    const gangs = GANGS[this.settings.district] || [];
     const valid = side === '' || gangs.some(([code]) => code === side);
     const heldByOther = this.crews().some((c) => c.name !== p.crew && c.side === side);
     if (!valid || (side && heldByOther)) return;
@@ -808,19 +812,30 @@ export class CoopLobby {
     if (d.incompatible) return `${d.label} does not work here (${d.incompatible}): pick another map.`;
     const ghost = isGhostRace(this.settings.pacing);
     if (this.players.length > roomSize(this.settings)) return `Lockstep and host-paced games have room for ${MAX_PLAYERS} players.`;
-    if (ghost && this.settings.mode === 'wars') return 'Gang Wars is not for Ghost or Contact sync: pick another game type.';
-    if (ghost && this.settings.mode === 'tag') return 'Tag needs everyone in one game, not Ghost or Contact sync: pick another game type.';
+    const mode = this.settings.mode;
+    if (ghost && ['wars', 'teamffa'].includes(mode)) return `${MODES[mode]} is not available with Ghost or Contact sync: pick another game type.`;
+    if (ghost && mode === 'tag') return 'Tag needs everyone in one game, not Ghost or Contact sync: pick another game type.';
     // in a ghost race everyone plays the map alone, so its own player limit does not apply
     if (!ghost && d.maxPlayers && this.players.length > d.maxPlayers) return `${d.label} has room for ${d.maxPlayers} players.`;
     // nobody can join these once they are under way (a map test is meant to be alone: this.solo)
     if (!ghost && !this.solo && this.players.length < 2) return 'Waiting for another player to join. Press Test Map to try the map alone.';
-    if (this.settings.mode !== 'wars') return '';
+    if (!['wars', 'teamffa'].includes(mode)) return '';
+    const gangs = GANGS[this.settings.district] || [];
+    if (mode === 'wars' && !gangs.length) return 'Gang Wars needs a district with street gangs.';
     const crews = this.crews();
-    if (this.players.some((p) => !p.crew)) return 'Everyone needs a crew for Gang Wars.';
-    if (crews.length < 2) return 'Gang Wars needs at least two crews.';
-    if (crews.length > 3) return 'Gang Wars has room for three crews (one per street gang).';
-    const unpicked = crews.filter((c) => !c.side).map((c) => c.name);
-    if (unpicked.length) return `Waiting for ${unpicked.join(' and ')} to pick a gang.`;
+    const teamName = mode === 'teamffa' ? 'team' : 'crew';
+    if (this.players.some((p) => !p.crew)) return `Everyone needs a ${teamName} for ${MODES[mode]}.`;
+    if (crews.length < 2) return `${MODES[mode]} needs at least two teams.`;
+    const maxTeams = gangs.length || MAX_PLAYERS;
+    if (crews.length > maxTeams) {
+      return gangs.length
+        ? `${MODES[mode]} has room for ${maxTeams} teams (one per street gang).`
+        : `${MODES[mode]} has room for at most ${maxTeams} teams.`;
+    }
+    if (gangs.length) {
+      const unpicked = crews.filter((c) => !c.side).map((c) => c.name);
+      if (unpicked.length) return `Waiting for ${unpicked.join(' and ')} to pick a gang.`;
+    }
     return '';
   }
 
@@ -864,7 +879,7 @@ export class CoopLobby {
       ...s, id: `${randomId()}${Date.now().toString(36)}`, players: this.players, delay: chosen || (s.pacing === 'host' ? hostPacedDelayFor : inputDelayFor)(slowest),
       // ?predict=0 on the host's page: the clock without prediction (web/rollback.js)
       clock: s.pacing === 'clock', predict: s.pacing === 'clock' && new URLSearchParams(location.search).get('predict') !== '0',
-      crews: s.mode === 'wars' ? this.crews() : [],
+      crews: ['wars', 'teamffa'].includes(s.mode) ? this.crews() : [],
     };
     for (const p of this.players) if (p.id !== this.t.id) this.t.send(p.id, { lobby: 'start', match });
     this.begin(match);
