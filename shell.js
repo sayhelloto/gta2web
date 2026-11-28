@@ -1144,7 +1144,10 @@ async function start(getFiles, { cacheAfterStart = false, coop = null, loadSlot 
           coop.lobby.leaveMatch();
           // back to the same room, as host again or rejoining (wireCoopLobby picks this up)
           try {
-            sessionStorage.setItem('gta2-coop-rematch', JSON.stringify({ code: coop.lobby.code, host: coop.lobby.host, settings: coop.lobby.settings }));
+            sessionStorage.setItem('gta2-coop-rematch', JSON.stringify({
+              code: coop.lobby.code, host: coop.lobby.host, settings: coop.lobby.settings,
+              teamRoster: coop.lobby.teamRoster || {},
+            }));
             if (coop.results) {
               const r = coop.results();
               r.title = r.title.replace(' leads with ', ' won with ').replace(': level', ': a draw');
@@ -1808,6 +1811,20 @@ function wireCoopLobby() {
   let savedCrew = '';
   try { savedCrew = localStorage.getItem('gta2-port-coop-crew') || ''; } catch { /* storage unavailable */ }
   $('coop-crew').value = savedCrew;
+  // The host keeps the full room roster by player name, so team cards reappear as members rejoin.
+  const teamRosterKey = (code) => `gta2-port-coop-team-roster:${code}`;
+  const loadTeamRoster = (code) => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(teamRosterKey(code)) || 'null');
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+      return Object.fromEntries(Object.entries(saved)
+        .filter(([name, team]) => typeof name === 'string' && name.length <= 16 && typeof team === 'string' && team.length <= 16)
+        .slice(0, MAX_PLAYERS));
+    } catch { return {}; }
+  };
+  const saveTeamRoster = (code, roster) => {
+    try { localStorage.setItem(teamRosterKey(code), JSON.stringify(roster || {})); } catch { /* storage unavailable */ }
+  };
   // this player's crew: joined from a card, typed as a new name, or '' to leave (remembered for next time)
   const setCrew = (name) => {
     savedCrew = String(name || '').trim().slice(0, 16);
@@ -2016,8 +2033,13 @@ function wireCoopLobby() {
       for (const b of ['coop-host', 'coop-join']) $(b).disabled = false;
       return;
     }
+    const restoredRoster = host ? {
+      ...(rematch && rematch.code === code && rematch.teamRoster && typeof rematch.teamRoster === 'object' ? rematch.teamRoster : {}),
+      ...loadTeamRoster(code),
+    } : {};
     lobby = new CoopLobby(transport, {
-      name, host, onChange: render,
+      name, host, crew: savedCrew, teamRoster: restoredRoster,
+      onChange: () => { if (host && lobby) saveTeamRoster(code, lobby.teamRoster); render(); },
       onStart: async (match) => {
         clearInterval(pinger);
         // a started match cannot be joined, so it leaves the list; a ghost race stays (its host lists it)
