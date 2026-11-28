@@ -539,12 +539,13 @@
           <p id="coop-needed"></p>
           <select id="coop-mode" aria-label="Game type">
             <option value="ffa">Frag Game</option>
+            <option value="teamffa">Frag-Game Teams</option>
             <option value="points">Points Game</option>
             <option value="tag">Tag Game</option>
             <option value="roam">Free Roam</option>
             <option value="wars">Gang Wars</option>
           </select>
-          <label class="set" data-modes="ffa" title="0 = no limit">
+          <label class="set" data-modes="ffa teamffa" title="0 = no limit">
             <input id="coop-kills" type="number" min="0" max="999" step="1" list="coop-kills-list" class="num"> Frags To Win
             <datalist id="coop-kills-list"><option value="5"><option value="10"><option value="20"><option value="50"></datalist>
           </label>
@@ -552,7 +553,7 @@
             <input id="coop-points" type="number" min="0" max="100000000" step="10000" list="coop-points-list" class="num wide"> Points To Win
             <datalist id="coop-points-list"><option value="250000"><option value="500000"><option value="1000000"><option value="5000000"></datalist>
           </label>
-          <label class="set" data-modes="wars ffa points tag" title="0 = no limit (Tag: 10 minutes)">
+          <label class="set" data-modes="wars ffa teamffa points tag" title="0 = no limit (Tag: 10 minutes)">
             <input id="coop-minutes" type="number" min="0" max="60" step="1" list="coop-minutes-list" class="num"> Time Limit (Minutes)
             <datalist id="coop-minutes-list"><option value="10"><option value="20"><option value="30"><option value="60"></datalist>
           </label>
@@ -574,13 +575,13 @@
           <label class="set"><input id="coop-pub" type="checkbox"> Public Game</label>
         </div>
         <p id="coop-mode-help" class="mode-help"></p>
-        <div class="row" data-modes="wars">
-          <label class="field">New crew (or join one below)
+        <div class="row" data-modes="wars teamffa">
+          <label class="field">New team / crew (or join one below)
             <input id="coop-crew" list="coop-crew-list" maxlength="16" placeholder="Crew name, e.g. Hexen">
           </label>
           <datalist id="coop-crew-list"></datalist>
         </div>
-        <div id="coop-crews" data-modes="wars"></div>
+        <div id="coop-crews" data-modes="wars teamffa"></div>
         <div class="row">
           <button id="coop-start" type="button" class="primary" hidden>Start</button>
           <button id="coop-test" type="button" title="Play this map alone in a new tab. The room stays open here." hidden>Test Map</button>
