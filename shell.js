@@ -734,6 +734,7 @@ const TAG_MINUTES = 10;
  */
 async function setupCoop(Module, coop) {
   const { lobby, district, players, mySlot, delay, friendlyFire, mode = 'roam', crews = [], clock = false, predict = false } = coop;
+  const teamMode = mode === 'wars' || mode === 'teamffa';
   const d = DISTRICTS[district];
   if (d.dir) await writeMapFiles(Module, d);
   // the map's own car handling (its mmp's GCIFile, a GTA2 11.44 feature): 10.5 loads data/nyc.gci,
@@ -754,20 +755,21 @@ async function setupCoop(Module, coop) {
   Module.ccall('gta2_port_net_rollback', null, ['number'], [rollback ? 1 : 0]);
   Module.gta2Rollback = rollback;
   coop.rollback = rollback;
-  // the mode's rules: free-for-all is the original frag game; Gang Wars and free roam a points game
-  // (Gang Wars scored per crew by the shell); friendly fire everywhere in free-for-all, by crew in Gang Wars
-  // everyone against everyone (frag, points and tag games): friendly fire on, no riding together
+  // Frag-Game Teams uses the original FFA rules, but sets the native per-player frag limit to 0;
+  // the shell watches the sum of each team's kills and ends the match at the team limit.
+  // Team IDs also drive the port's existing friendly-fire protection and passenger entry.
   const solo = ['ffa', 'points', 'tag'].includes(mode);
   Module.ccall('gta2_port_set_friendly_fire', null, ['number'], [solo || (mode === 'roam' && friendlyFire) ? 1 : 0]);
   if (Module._gta2_port_net_set_police) Module.ccall('gta2_port_net_set_police', null, ['number'], [coop.police ? 1 : 0]);
   Module.ccall('gta2_port_net_set_rules', null, ['number', 'number', 'number'],
-    [{ ffa: 1, points: 2, tag: 3 }[mode] || 2, mode === 'ffa' ? coop.killLimit || 0 : mode === 'points' ? coop.pointsTarget || 0 : 0,
+    [mode === 'teamffa' ? 1 : ({ ffa: 1, points: 2, tag: 3 }[mode] || 2),
+      mode === 'ffa' ? coop.killLimit || 0 : mode === 'points' ? coop.pointsTarget || 0 : 0,
       // tag counts time as "it" only against a time limit: 10 minutes when none is set
       mode === 'roam' ? 0 : mode === 'tag' ? coop.minutes || TAG_MINUTES : coop.minutes || 0]);
-  // riding together: anyone in free roam, your crew in Gang Wars, nobody in free-for-all
-  Module.ccall('gta2_port_set_ride_together', null, ['number'], [ghost ? 0 : mode === 'roam' ? 1 : mode === 'wars' ? 2 : 0]);
+  // riding together: anyone in free roam, your own team in Gang Wars or Frag-Game Teams.
+  Module.ccall('gta2_port_set_ride_together', null, ['number'], [ghost ? 0 : mode === 'roam' ? 1 : teamMode ? 2 : 0]);
   seats.forEach((p, i) => {
-    const crew = mode === 'wars' ? crews.findIndex((c) => c.members.includes(p.id)) : -1;
+    const crew = teamMode ? crews.findIndex((c) => c.members.includes(p.id)) : -1;
     Module.ccall('gta2_port_set_player_team', null, ['number', 'number', 'string'], [i, crew, crew >= 0 ? crews[crew].side : '']);
   });
   Module.ccall('gta2_port_net_set_map', null, ['string', 'string', 'string'], [d.gmp, d.sty, d.scr(seats.length)]);
@@ -928,7 +930,7 @@ function watchCoop(Module, coop) {
     // the clock's word on who it had to make up inputs for (a fifth or more of the last 2 s)
     const lagging = now - lag.at < 3000 ? lag.late.map((n, slot) => (n >= 12 ? slot : -1)).filter((slot) => slot >= 0) : [];
     if (coop.results) coop.results(); // keeps the latest standings for the end-of-match results
-    // Gang Wars: a crew reaching the points target wins (time limits and free-for-all end in the game)
+    // Gang Wars: a crew reaching the points target wins.
     if (!won && coop.mode === 'wars' && coop.pointsTarget > 0 && coop.results) {
       const lead = coop.results().leader;
       if (lead && lead.points >= coop.pointsTarget) {
@@ -936,8 +938,17 @@ function watchCoop(Module, coop) {
         setTimeout(() => coop.endMatch && coop.endMatch(), 6000);
       }
     }
+    // Frag-Game Teams: first team whose combined kills reach the frag limit wins.
+    // The native FFA frag limit is disabled in setupCoop so one player cannot win alone.
+    if (!won && coop.mode === 'teamffa' && coop.killLimit > 0 && coop.results) {
+      const lead = coop.results().leader;
+      if (lead && lead.kills >= coop.killLimit) {
+        won = lead.c.name;
+        setTimeout(() => coop.endMatch && coop.endMatch(), 6000);
+      }
+    }
     let text = '';
-    if (won) text = `${won} win the Gang War!`;
+    if (won) text = coop.mode === 'teamffa' ? `${won} win Frag-Game Teams!` : `${won} win the Gang War!`;
     else if (desync) text = `The games have drifted apart (tick ${desync.tick}, with ${name(desync.slot)}): what you see may no longer match. Start a new match to fix it.`;
     else if (waiting.length) text = `Waiting for ${waiting.map(name).join(', ')}…`;
     else if (stalled && coop.clock) text = 'Waiting for the connection to the game…';
@@ -969,7 +980,7 @@ function coopView(Module, coop) {
   // confirmed tick, which every game agrees on.
   let confirmed = null;
   if (coop.rollback) coop.rollback.onConfirmed = () => { const p = read(); confirmed = Module.HEAP32.slice(p >> 2, (p >> 2) + 6 * 14); };
-  const crewOf = (slot) => (mode === 'wars' ? crews.findIndex((c) => c.members.includes(players[slot].id)) : -1);
+  const crewOf = (slot) => (mode === 'wars' || mode === 'teamffa' ? crews.findIndex((c) => c.members.includes(players[slot].id)) : -1);
   const colour = (slot) => {
     const c = crewOf(slot);
     return c >= 0 ? crews[c].colour : PLAYER_COLOURS[slot % PLAYER_COLOURS.length];
@@ -1012,7 +1023,7 @@ function coopView(Module, coop) {
         return {
           slot, name: pl.name, me: slot === mySlot, colour: colour(slot), crew,
           // free roam: everyone is on your side; Gang Wars: your crew; free-for-all: nobody
-          ally: mode === 'roam' || (mode === 'wars' && crew >= 0 && crew === myCrew),
+          ally: mode === 'roam' || ((mode === 'wars' || mode === 'teamffa') && crew >= 0 && crew === myCrew),
           inGame: !!v[o], onMap: !!v[o + 1], x: v[o + 2] / 16384, y: v[o + 3] / 16384,
           heading: (v[o + 4] / 1440) * Math.PI * 2, inCar: !!v[o + 5], health: v[o + 6],
           kills: v[o + 7], deaths: v[o + 8], score: v[o + 9], busted: v[o + 10], points: v[o + 11],
@@ -1025,6 +1036,32 @@ function coopView(Module, coop) {
       const ps = view.players().filter((p) => p.inGame);
       const money = (n) => `$${n.toLocaleString()}`;
       const row = (p) => ({ cells: [p.me ? `${p.name} (you)` : p.name, p.kills, p.deaths, money(p.points)], colour: p.colour, strong: p.me });
+      if (mode === 'teamffa') {
+        const totals = crews.map((c, i) => {
+          const members = ps.filter((p) => p.crew === i);
+          return {
+            c, members,
+            kills: members.reduce((n, p) => n + p.kills, 0),
+            deaths: members.reduce((n, p) => n + p.deaths, 0),
+            points: members.reduce((n, p) => n + p.points, 0),
+          };
+        }).sort((a, b) => b.kills - a.kills || b.points - a.points);
+        const rows = [];
+        for (const t of totals) {
+          rows.push({ cells: [t.c.name, t.kills, t.deaths, money(t.points)], colour: t.c.colour, strong: true });
+          for (const p of [...t.members].sort((a, b) => b.kills - a.kills || b.points - a.points)) {
+            const r = row(p);
+            rows.push({ ...r, cells: [`  ${r.cells[0]}`, ...r.cells.slice(1)], strong: false });
+          }
+        }
+        const lead = totals[0];
+        const tied = !lead || totals.filter((t) => t.kills === lead.kills).length > 1;
+        return {
+          title: tied ? `Frag-Game Teams: level at ${lead ? lead.kills : 0} kills`
+            : `Frag-Game Teams: ${lead.c.name} leads with ${lead.kills} kills`,
+          columns: ['Team / player', 'Kills', 'Deaths', 'Points'], rows, leader: lead,
+        };
+      }
       if (mode === 'wars') {
         const totals = crews.map((c, i) => {
           const members = ps.filter((p) => p.crew === i);
@@ -1783,6 +1820,7 @@ function wireCoopLobby() {
     wars: 'Crews fight crews. Each crew sides with one of the district\'s gangs: its members leave you alone, the rival gangs hunt you. ' +
       'No friendly fire inside a crew. The crew with the most points wins.',
     ffa: 'Everyone against everyone, GTA2\'s own frag game: first to the kill limit wins.',
+    teamffa: 'Teams fight teams. Team-mates can share cars and cannot hurt each other. Kills count for the whole team; first team to the frag limit wins. Maps with street gangs also have gang selection.',
     points: 'Everyone against everyone, GTA2\'s points game: score points (cash) any way you can. First to the target, or the most when time runs out, wins.',
     tag: 'GTA2\'s tag game: one player is "it", and whoever kills them is it next. The longest time as it wins. ' +
       `With no time limit set, it lasts ${TAG_MINUTES} minutes.`,
@@ -1797,7 +1835,7 @@ function wireCoopLobby() {
       const li = document.createElement('li');
       li.textContent = `${p.name}${i === 0 ? ' (host)' : ''}${lobby && p.id === lobby.t.id ? ' — you' : ''}` +
         (p.ping ? ` · ${p.ping} ms` : '');
-      const crew = s.mode === 'wars' && crews.find((c) => c.name === p.crew);
+      const crew = ['wars', 'teamffa'].includes(s.mode) && crews.find((c) => c.name === p.crew);
       if (crew) {
         const tag = document.createElement('span');
         tag.className = 'crewtag';
@@ -1863,7 +1901,7 @@ function wireCoopLobby() {
     $('coop-needed').textContent = room ? `Players: 1 to ${isGhostRace(s.pacing) ? roomSize(s) : room.maxPlayers || MAX_PLAYERS}` : '';
     for (const el of document.querySelectorAll('#coop [data-modes]')) el.hidden = !el.dataset.modes.split(' ').includes(s.mode);
     $('coop-mode-help').textContent = HELP[s.mode] || '';
-    // Gang Wars: crews and their sides
+    // Gang Wars and Frag-Game Teams: player-created teams, with gang sides where the map has gangs.
     const names = [...new Set([...crews.map((c) => c.name), ...known.map((c) => c.name)])];
     $('coop-crew-list').replaceChildren(...names.map((n) => Object.assign(document.createElement('option'), { value: n })));
     // Gang Wars: the crews as cards. Anyone joins or switches with a click (or types a new crew name);
@@ -1879,10 +1917,11 @@ function wireCoopLobby() {
       name.textContent = c.name;
       row.append(name);
       const member = c.name === mine;
-      if (member || host) {
+      const gangs = GANGS[s.district] || [];
+      if (gangs.length && (member || host)) {
         const pick = document.createElement('select');
         pick.append(Object.assign(document.createElement('option'), { value: '', textContent: 'Pick a gang…' }));
-        for (const [code, label] of GANGS[s.district] || []) {
+        for (const [code, label] of gangs) {
           const held = taken.has(code) && c.side !== code;
           pick.append(Object.assign(document.createElement('option'), { value: code, textContent: held ? `${label} (taken)` : label, disabled: held }));
         }
@@ -1891,7 +1930,7 @@ function wireCoopLobby() {
         row.append(pick);
       } else {
         const gang = document.createElement('span');
-        gang.textContent = c.gang ? `sides with ${c.gang}` : 'has not picked a gang';
+        gang.textContent = gangs.length ? (c.gang ? `sides with ${c.gang}` : 'has not picked a gang') : 'No gangs on this map';
         row.append(gang);
       }
       const who = document.createElement('span');
