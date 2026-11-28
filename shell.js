@@ -2108,7 +2108,7 @@ function wireCoopLobby() {
       if (!d) { setStatus(`There is no map "${testMap}" on this site.`, true); return; }
       await open(true);
       if (!lobby) return;
-      lobby.setSettings({ district: testMap, public: false, ...(d.lighting ? { lighting: d.lighting } : {}), ...(lobby.settings.mode === 'wars' ? { mode: 'roam' } : {}) });
+      lobby.setSettings({ district: testMap, public: false, ...(d.lighting ? { lighting: d.lighting } : {}), ...(['wars', 'teamffa'].includes(lobby.settings.mode) ? { mode: 'roam' } : {}) });
       const problem = lobby.startProblem();
       if (problem) { setStatus(problem, true); return; }
       lobby.start();
