@@ -277,11 +277,15 @@ function wireMapButtons(map) {
     else if (!map.show()) setStatus('The map opens during play.');
   });
   const mini = $('minimap-toggle');
+  const arrows = $('hud-arrows-toggle');
   const apply = () => {
     mini.setAttribute('aria-pressed', String(map.minimapOn));
     mini.textContent = map.minimapOn ? 'Minimap' : 'Minimap off';
+    arrows.setAttribute('aria-pressed', String(map.hudArrowsOn));
+    arrows.textContent = map.hudArrowsOn ? 'Arrows' : 'Arrows off';
   };
   mini.addEventListener('click', () => { map.setMinimap(!map.minimapOn); apply(); $('screen').focus(); });
+  arrows.addEventListener('click', () => { map.setHudArrows(!map.hudArrowsOn); apply(); $('screen').focus(); });
   apply();
 }
 
