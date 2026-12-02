@@ -1247,6 +1247,8 @@ async function start(getFiles, { cacheAfterStart = false, coop = null, loadSlot 
     window.gta2.map = map;
     if (coop) {
       map.coop = coopView(Module, coop);
+      // Team modes draw opponent arrows in the crews' minimap colours.
+      map.applyHudArrows();
       // the latest standings with players in them (once the game has ended there is nothing left to read)
       let lastResults = null;
       coop.results = () => {
