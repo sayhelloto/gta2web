@@ -958,7 +958,12 @@ export class Gta2Map {
     const wp = vp && this.waypoint;
     const wpNear = !!(wp && Math.hypot(wp.x - s.x, wp.y - s.y) <= 50);
     const others = vp && this.coop ? this.otherPlayers().filter((o) => o.onMap) : [];
-    const needed = !!vp && (wpNear || others.length > 0 || (this.coop && this.showScores));
+    // Enemy HUD arrows must not use the minimap's close-range filter: players can be
+    // valid match participants even when they are outside the minimap/radar range.
+    const arrowTargets = teamArrows && vp
+      ? this.coop.players().filter((p) => !p.me && p.inGame && !p.ally)
+      : [];
+    const needed = !!vp && (wpNear || others.length > 0 || arrowTargets.length > 0 || (this.coop && this.showScores));
     if (this.overlay.hidden !== !needed) this.overlay.hidden = !needed;
     if (!needed) return;
     const c = this.overlay;
@@ -968,7 +973,7 @@ export class Gta2Map {
     ctx.clearRect(0, 0, w, h);
     if (wpNear) this.drawWaypointOnView(ctx, s, wp, vp);
     if (this.coop) {
-      if (teamArrows) this.drawTeamEnemyArrowsOnView(ctx, s, vp, others);
+      if (teamArrows) this.drawTeamEnemyArrowsOnView(ctx, s, vp, arrowTargets);
       this.drawNamesOnView(ctx, s, vp);
       if (this.showScores) this.drawScoreboard(ctx, vp.x + vp.w / 2, vp.y + vp.h * 0.22, 'center');
     }
@@ -988,25 +993,18 @@ export class Gta2Map {
   }
 
   /** Team-coloured opponent arrows around the player, matching the minimap markers. */
-  drawTeamEnemyArrowsOnView(ctx, s, vp, others) {
-    const perBlock = (640 * s.zoom) / Math.max(1, s.camZ - s.z + 8);
+  drawTeamEnemyArrowsOnView(ctx, s, vp, opponents) {
     const k = vp.w / vp.refW;
+    // Keep indicators in a stable ring at the centre of the actual game viewport.
+    // Use world-space player deltas for direction, not the minimap's onMap/range filter
+    // or a camera projection that can move the player's projected point off the ring.
     const cx = vp.x + vp.w / 2, cy = vp.y + vp.h / 2;
-    const px = cx + (s.x - s.camX) * perBlock * k;
-    const py = cy + (s.y - s.camY) * perBlock * k;
     const radius = 42 * k;
-    for (const o of others) {
-      // Only opponents get arrows; team-mates remain identifiable by their minimap markers.
-      if (!o.onMap || o.ally) continue;
-      const ox = cx + (o.x - s.camX) * perBlock * k;
-      const oy = cy + (o.y - s.camY) * perBlock * k;
-      const dx = ox - px, dy = oy - py;
-      const distance = Math.hypot(dx, dy);
-      if (distance < 0.001) continue;
-      // Keep every opponent indicator in a fixed ring around the player's on-screen position,
-      // regardless of whether that opponent is currently inside the camera view.
+    for (const o of opponents) {
+      const dx = o.x - s.x, dy = o.y - s.y;
+      if (Math.hypot(dx, dy) < 0.001) continue;
       const angle = Math.atan2(dy, dx);
-      this.drawArrow(ctx, px + Math.cos(angle) * radius, py + Math.sin(angle) * radius,
+      this.drawArrow(ctx, cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius,
         angle, 14 * k, o.colour);
     }
   }
