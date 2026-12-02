@@ -2,26 +2,25 @@
 // in-memory filesystem, wires input and the renderer, and starts the core.
 // No game file leaves the device (R01); nothing is fetched from the network
 // except the port itself, or local files in ?devdata=1 developer mode.
-import createGta2 from './gta2.js?v=2be7b4f9ff';
-import { installJournal, Rollback } from './rollback.js?v=2be7b4f9ff';
-import { MatchRecorder, ReplayBar, ReplayLobby, ReplayPlayer, FILE_EXT, addReplayFile, deleteReplay, fingerprint, listReplays, readReplay, recordingOn, replayFile, replayFileName, replayLength, setRecordingOn } from './replay.js?v=2be7b4f9ff';
-import { SAVE_KEY, SaveStates, buildId, exportSaves, importSaves, listSaves, toast } from './savestate.js?v=2be7b4f9ff';
-import { SavesScreen, describe } from './saves.js?v=2be7b4f9ff';
-import { GhostRace } from './ghosts.js?v=2be7b4f9ff';
-import { ControlsScreen, scoreboardKey } from './controls.js?v=2be7b4f9ff';
-import { OptionsScreen } from './options.js?v=2be7b4f9ff';
-import { LANG_KEY, applyMapText, prepareGameLanguage, savedLang } from './gamelang.js?v=2be7b4f9ff';
-import { TouchControls, isTouchDevice } from './touch.js?v=2be7b4f9ff';
-import { Gta2Renderer } from './renderer.js?v=2be7b4f9ff';
-import { SaveStorage } from './storage.js?v=2be7b4f9ff';
-import { EFFECTS_VOLUME_KEY, Gta2Audio } from './audio.js?v=2be7b4f9ff';
-import { GameFileCache, MapFileCache, downloadFreeware, gunzip, unpackInstallerFile } from './gamefiles.js?v=2be7b4f9ff';
-import { Gta2Map, exportDiscovery, importDiscovery } from './map.js?v=2be7b4f9ff';
-import { hideLanding, landingProgress, showContinue, showLanding, showLeaderboard } from './landing.js?v=2be7b4f9ff';
-import { count, initStats, startPlayClock } from './stats.js?v=2be7b4f9ff';
-import { CoopChat } from './chat.js?v=2be7b4f9ff';
-import { GamepadInput } from './gamepad.js?v=2be7b4f9ff';
-import { CoopLobby, DISTRICTS, GANGS, LocalTransport, MAX_INPUT_DELAY, MAX_PLAYERS, MODES, RoomDirectory, TEAM_MODES, ServerTransport, TICK_MS, WebRtcTransport, isGhostRace, loadMaps, roomSize } from './net.js?v=2be7b4f9ff';
+import createGta2 from './gta2.js';
+import { installJournal, Rollback } from './rollback.js';
+import { SAVE_KEY, SaveStates, exportSaves, importSaves, listSaves, toast } from './savestate.js';
+import { SavesScreen, describe } from './saves.js';
+import { GhostRace } from './ghosts.js';
+import { ControlsScreen, scoreboardKey } from './controls.js';
+import { OptionsScreen } from './options.js';
+import { LANG_KEY, applyMapText, prepareGameLanguage, savedLang } from './gamelang.js';
+import { TouchControls, isTouchDevice } from './touch.js';
+import { Gta2Renderer } from './renderer.js';
+import { SaveStorage } from './storage.js';
+import { EFFECTS_VOLUME_KEY, Gta2Audio } from './audio.js';
+import { GameFileCache, MapFileCache, downloadFreeware, gunzip, unpackInstallerFile } from './gamefiles.js';
+import { Gta2Map, exportDiscovery, importDiscovery } from './map.js';
+import { hideLanding, landingProgress, showContinue, showLanding, showLeaderboard } from './landing.js';
+import { count, initStats, startPlayClock } from './stats.js';
+import { CoopChat } from './chat.js';
+import { GamepadInput } from './gamepad.js';
+import { CoopLobby, DISTRICTS, GANGS, LocalTransport, MAX_INPUT_DELAY, MAX_PLAYERS, MODES, RoomDirectory, ServerTransport, TICK_MS, WebRtcTransport, isGhostRace, loadMaps, roomSize } from './net.js';
 
 const GAME_DIR = '/gta2';
 // Minimum set for the first district; a full profile check is T07's job.
@@ -278,11 +277,15 @@ function wireMapButtons(map) {
     else if (!map.show()) setStatus('The map opens during play.');
   });
   const mini = $('minimap-toggle');
+  const arrows = $('hud-arrows-toggle');
   const apply = () => {
     mini.setAttribute('aria-pressed', String(map.minimapOn));
     mini.textContent = map.minimapOn ? 'Minimap' : 'Minimap off';
+    arrows.setAttribute('aria-pressed', String(map.hudArrowsOn));
+    arrows.textContent = map.hudArrowsOn ? 'Arrows' : 'Arrows off';
   };
   mini.addEventListener('click', () => { map.setMinimap(!map.minimapOn); apply(); $('screen').focus(); });
+  arrows.addEventListener('click', () => { map.setHudArrows(!map.hudArrowsOn); apply(); $('screen').focus(); });
   apply();
 }
 
@@ -735,6 +738,7 @@ const TAG_MINUTES = 10;
  */
 async function setupCoop(Module, coop) {
   const { lobby, district, players, mySlot, delay, friendlyFire, mode = 'roam', crews = [], clock = false, predict = false } = coop;
+  const teamMode = mode === 'wars' || mode === 'teamffa';
   const d = DISTRICTS[district];
   if (d.dir) await writeMapFiles(Module, d);
   // the map's own car handling (its mmp's GCIFile, a GTA2 11.44 feature): 10.5 loads data/nyc.gci,
@@ -754,25 +758,22 @@ async function setupCoop(Module, coop) {
     : null;
   Module.ccall('gta2_port_net_rollback', null, ['number'], [rollback ? 1 : 0]);
   Module.gta2Rollback = rollback;
-  // a replay (web/replay.js): the page runs the ticks, with the recording's inputs
-  if (coop.replay) Module.ccall('gta2_port_replay', null, ['number'], [1]);
   coop.rollback = rollback;
-  // the mode's rules: free-for-all is the original frag game; Gang Wars and free roam a points game
-  // (Gang Wars scored per crew by the shell); friendly fire everywhere in free-for-all, by crew in Gang Wars
-  // everyone against everyone (frag, points and tag games): friendly fire on, no riding together
+  // Frag-Game Teams uses the original FFA rules, but sets the native per-player frag limit to 0;
+  // the shell watches the sum of each team's kills and ends the match at the team limit.
+  // Team IDs also drive the port's existing friendly-fire protection and passenger entry.
   const solo = ['ffa', 'points', 'tag'].includes(mode);
   Module.ccall('gta2_port_set_friendly_fire', null, ['number'], [solo || (mode === 'roam' && friendlyFire) ? 1 : 0]);
   if (Module._gta2_port_net_set_police) Module.ccall('gta2_port_net_set_police', null, ['number'], [coop.police ? 1 : 0]);
   Module.ccall('gta2_port_net_set_rules', null, ['number', 'number', 'number'],
-    // Frag-Game Teams: the frag game with no frag limit of its own (one player's kills would end it):
-    // the page ends it when a team's kills together reach it (watchCoop)
-    [{ ffa: 1, teamffa: 1, points: 2, tag: 3 }[mode] || 2, mode === 'ffa' ? coop.killLimit || 0 : mode === 'points' ? coop.pointsTarget || 0 : 0,
+    [mode === 'teamffa' ? 1 : ({ ffa: 1, points: 2, tag: 3 }[mode] || 2),
+      mode === 'ffa' ? coop.killLimit || 0 : mode === 'points' ? coop.pointsTarget || 0 : 0,
       // tag counts time as "it" only against a time limit: 10 minutes when none is set
       mode === 'roam' ? 0 : mode === 'tag' ? coop.minutes || TAG_MINUTES : coop.minutes || 0]);
-  // riding together: anyone in free roam, your team in Gang Wars and Frag-Game Teams, nobody in free-for-all
-  Module.ccall('gta2_port_set_ride_together', null, ['number'], [ghost ? 0 : mode === 'roam' ? 1 : TEAM_MODES.includes(mode) ? 2 : 0]);
+  // riding together: anyone in free roam, your own team in Gang Wars or Frag-Game Teams.
+  Module.ccall('gta2_port_set_ride_together', null, ['number'], [ghost ? 0 : mode === 'roam' ? 1 : teamMode ? 2 : 0]);
   seats.forEach((p, i) => {
-    const crew = TEAM_MODES.includes(mode) ? crews.findIndex((c) => c.members.includes(p.id)) : -1;
+    const crew = teamMode ? crews.findIndex((c) => c.members.includes(p.id)) : -1;
     Module.ccall('gta2_port_set_player_team', null, ['number', 'number', 'string'], [i, crew, crew >= 0 ? crews[crew].side : '']);
   });
   Module.ccall('gta2_port_net_set_map', null, ['string', 'string', 'string'], [d.gmp, d.sty, d.scr(seats.length)]);
@@ -791,10 +792,7 @@ async function setupCoop(Module, coop) {
   if (ghost && Module._gta2_port_ghost_set) {
     // horns and burps come from the level's sound bank (a custom style without one borrows ste's)
     const bank = `${GAME_DIR}/data/audio/${d.sty.replace(/\.sty$/i, '').toLowerCase()}`;
-    coop.ghosts = new GhostRace({
-      Module, lobby, audio: window.gta2 && window.gta2.audio, bank, solid: coop.pacing === 'solid',
-      clock: coop.replay ? () => (coop.player ? coop.player.now() : 0) : null,
-    });
+    coop.ghosts = new GhostRace({ Module, lobby, audio: window.gta2 && window.gta2.audio, bank, solid: coop.pacing === 'solid' });
     lobby.onPlayerLeft = (slot) => coop.ghosts.remove(slot);
   } else {
     // With the match clock (web/clock.js) every tick's inputs come in its bundles, and only the
@@ -812,21 +810,7 @@ async function setupCoop(Module, coop) {
       setTimeout(() => Module.onGameExit && Module.onGameExit(0), 5000);
     };
   }
-  // the match is recorded (web/replay.js), except a map test; a replay is checked against its map
-  const files = matchFiles(Module, d, seats.length);
-  if (coop.replay) {
-    coop.mapChanged = Object.entries(coop.replay.header.files).some(([name, f]) => f && files[name] && files[name] !== f);
-    coop.player = Module.gta2Rollback = new ReplayPlayer(Module, Module.gta2Journal, coop.replay);
-  } else if (recordingOn()) {
-    const recorder = coop.recorder = Module.gta2Recorder = new MatchRecorder({ Module, coop, label: d.label, files });
-    buildId().then((id) => { recorder.build = id; }, () => {});
-    if (ghost) {
-      const shown = lobby.onGhost;
-      lobby.onGhost = (slot, g) => { recorder.ghost(slot, g); shown(slot, g); };
-    }
-  }
   lobby.gameReady();
-  if (coop.replay) return;
   watchCoop(Module, coop);
   // Developer option (?syncdump=N): capture every sprite at game tick N, for desync hunting.
   const dumpAt = new URLSearchParams(location.search).get('syncdump');
@@ -841,15 +825,6 @@ async function setupCoop(Module, coop) {
   const watch = () => { lastFrame = performance.now(); requestAnimationFrame(watch); };
   requestAnimationFrame(watch);
   ticker.onmessage = () => { if (performance.now() - lastFrame > 50) slice(); };
-}
-
-/** Fingerprints of the files that decide how a match plays out, to notice in a replay that they changed. */
-function matchFiles(Module, d, seats) {
-  const out = {};
-  for (const [name, path] of Object.entries({ gmp: d.gmp, sty: d.sty, scr: d.scr(seats), gci: d.handling || 'nyc.gci' })) {
-    try { out[name] = fingerprint(Module.FS.readFile(`${GAME_DIR}/data/${path}`)); } catch { /* not under that name */ }
-  }
-  return out;
 }
 
 /**
@@ -959,7 +934,7 @@ function watchCoop(Module, coop) {
     // the clock's word on who it had to make up inputs for (a fifth or more of the last 2 s)
     const lagging = now - lag.at < 3000 ? lag.late.map((n, slot) => (n >= 12 ? slot : -1)).filter((slot) => slot >= 0) : [];
     if (coop.results) coop.results(); // keeps the latest standings for the end-of-match results
-    // Gang Wars: a crew reaching the points target wins (time limits and free-for-all end in the game)
+    // Gang Wars: a crew reaching the points target wins.
     if (!won && coop.mode === 'wars' && coop.pointsTarget > 0 && coop.results) {
       const lead = coop.results().leader;
       if (lead && lead.points >= coop.pointsTarget) {
@@ -967,7 +942,8 @@ function watchCoop(Module, coop) {
         setTimeout(() => coop.endMatch && coop.endMatch(), 6000);
       }
     }
-    // Frag-Game Teams: the first team whose kills together reach the frag limit wins
+    // Frag-Game Teams: first team whose combined kills reach the frag limit wins.
+    // The native FFA frag limit is disabled in setupCoop so one player cannot win alone.
     if (!won && coop.mode === 'teamffa' && coop.killLimit > 0 && coop.results) {
       const lead = coop.results().leader;
       if (lead && lead.kills >= coop.killLimit) {
@@ -976,7 +952,7 @@ function watchCoop(Module, coop) {
       }
     }
     let text = '';
-    if (won) text = coop.mode === 'teamffa' ? `${won} win the frag game!` : `${won} win the Gang War!`;
+    if (won) text = coop.mode === 'teamffa' ? `${won} win Frag-Game Teams!` : `${won} win the Gang War!`;
     else if (desync) text = `The games have drifted apart (tick ${desync.tick}, with ${name(desync.slot)}): what you see may no longer match. Start a new match to fix it.`;
     else if (waiting.length) text = `Waiting for ${waiting.map(name).join(', ')}…`;
     else if (stalled && coop.clock) text = 'Waiting for the connection to the game…';
@@ -996,8 +972,7 @@ const PLAYER_COLOURS = ['#4fc3ff', '#ff6b6b', '#7ee081', '#c792ff', '#ffa94d', '
  * all) and their shared waypoints (lobby messages, outside the game).
  */
 function coopView(Module, coop) {
-  const { lobby, players, mode = 'roam', crews = [] } = coop;
-  let { mySlot } = coop; // (a replay can be watched as any player: coop.setView)
+  const { lobby, players, mySlot, mode = 'roam', crews = [] } = coop;
   // A ghost race (web/ghosts.js): this game has only this player (its slot 0); the others are the
   // ghosts, and the room's own list (which grows when someone joins mid-race) has their names.
   const ghost = isGhostRace(coop.pacing);
@@ -1009,16 +984,12 @@ function coopView(Module, coop) {
   // confirmed tick, which every game agrees on.
   let confirmed = null;
   if (coop.rollback) coop.rollback.onConfirmed = () => { const p = read(); confirmed = Module.HEAP32.slice(p >> 2, (p >> 2) + 6 * 14); };
-  const crewOf = (slot) => (TEAM_MODES.includes(mode) ? crews.findIndex((c) => c.members.includes(players[slot].id)) : -1);
+  const crewOf = (slot) => (mode === 'wars' || mode === 'teamffa' ? crews.findIndex((c) => c.members.includes(players[slot].id)) : -1);
   const colour = (slot) => {
     const c = crewOf(slot);
     return c >= 0 ? crews[c].colour : PLAYER_COLOURS[slot % PLAYER_COLOURS.length];
   };
-  let myCrew = crewOf(mySlot);
-  coop.setView = (slot) => {
-    mySlot = view.mySlot = slot;
-    myCrew = crewOf(slot);
-  };
+  const myCrew = crewOf(mySlot);
   const view = {
     mySlot,
     mode,
@@ -1055,8 +1026,8 @@ function coopView(Module, coop) {
         const crew = crewOf(slot);
         return {
           slot, name: pl.name, me: slot === mySlot, colour: colour(slot), crew,
-          // free roam: everyone is on your side; Gang Wars and Frag-Game Teams: your team; free-for-all: nobody
-          ally: mode === 'roam' || (TEAM_MODES.includes(mode) && crew >= 0 && crew === myCrew),
+          // free roam: everyone is on your side; Gang Wars: your crew; free-for-all: nobody
+          ally: mode === 'roam' || ((mode === 'wars' || mode === 'teamffa') && crew >= 0 && crew === myCrew),
           inGame: !!v[o], onMap: !!v[o + 1], x: v[o + 2] / 16384, y: v[o + 3] / 16384,
           heading: (v[o + 4] / 1440) * Math.PI * 2, inCar: !!v[o + 5], health: v[o + 6],
           kills: v[o + 7], deaths: v[o + 8], score: v[o + 9], busted: v[o + 10], points: v[o + 11],
@@ -1068,22 +1039,30 @@ function coopView(Module, coop) {
     standings() {
       const ps = view.players().filter((p) => p.inGame);
       const money = (n) => `$${n.toLocaleString()}`;
-      const row = (p) => ({ cells: [p.me && !coop.replay ? `${p.name} (you)` : p.name, p.kills, p.deaths, money(p.points)], colour: p.colour, strong: p.me });
+      const row = (p) => ({ cells: [p.me ? `${p.name} (you)` : p.name, p.kills, p.deaths, money(p.points)], colour: p.colour, strong: p.me });
       if (mode === 'teamffa') {
         const totals = crews.map((c, i) => {
           const members = ps.filter((p) => p.crew === i);
-          const sum = (k) => members.reduce((n, p) => n + p[k], 0);
-          return { c, members, kills: sum('kills'), deaths: sum('deaths'), points: sum('points') };
+          return {
+            c, members,
+            kills: members.reduce((n, p) => n + p.kills, 0),
+            deaths: members.reduce((n, p) => n + p.deaths, 0),
+            points: members.reduce((n, p) => n + p.points, 0),
+          };
         }).sort((a, b) => b.kills - a.kills || b.points - a.points);
         const rows = [];
         for (const t of totals) {
-          rows.push({ cells: [t.c.gang ? `${t.c.name} · ${t.c.gang}` : t.c.name, t.kills, t.deaths, money(t.points)], colour: t.c.colour, strong: true });
-          for (const p of t.members.sort((a, b) => b.kills - a.kills || b.points - a.points)) rows.push({ ...row(p), cells: [`  ${row(p).cells[0]}`, ...row(p).cells.slice(1)], strong: false });
+          rows.push({ cells: [t.c.name, t.kills, t.deaths, money(t.points)], colour: t.c.colour, strong: true });
+          for (const p of [...t.members].sort((a, b) => b.kills - a.kills || b.points - a.points)) {
+            const r = row(p);
+            rows.push({ ...r, cells: [`  ${r.cells[0]}`, ...r.cells.slice(1)], strong: false });
+          }
         }
         const lead = totals[0];
         const tied = !lead || totals.filter((t) => t.kills === lead.kills).length > 1;
         return {
-          title: tied ? `Frag-Game Teams: level at ${lead ? lead.kills : 0} kills` : `Frag-Game Teams: ${lead.c.name} leads with ${lead.kills} kills`,
+          title: tied ? `Frag-Game Teams: level at ${lead ? lead.kills : 0} kills`
+            : `Frag-Game Teams: ${lead.c.name} leads with ${lead.kills} kills`,
           columns: ['Team / player', 'Kills', 'Deaths', 'Points'], rows, leader: lead,
         };
       }
@@ -1165,13 +1144,14 @@ async function start(getFiles, { cacheAfterStart = false, coop = null, loadSlot 
       onGameMessage: (caption, text) => setStatus(`${caption}: ${text}`, true),
       onAbort: (what) => recordError(what),
       onGameExit: (code) => {
-        if (coop && coop.replay) { leaveReplay(); return; }
         if (coop) {
-          const recorded = coop.recorder ? coop.recorder.finish() : Promise.resolve(null);
           coop.lobby.leaveMatch();
           // back to the same room, as host again or rejoining (wireCoopLobby picks this up)
           try {
-            sessionStorage.setItem('gta2-coop-rematch', JSON.stringify({ code: coop.lobby.code, host: coop.lobby.host, settings: coop.lobby.settings, teamRoster: coop.lobby.teamRoster || {} }));
+            sessionStorage.setItem('gta2-coop-rematch', JSON.stringify({
+              code: coop.lobby.code, host: coop.lobby.host, settings: coop.lobby.settings,
+              teamRoster: coop.lobby.teamRoster || {},
+            }));
             if (coop.results) {
               const r = coop.results();
               r.title = r.title.replace(' leads with ', ' won with ').replace(': level', ': a draw');
@@ -1186,11 +1166,7 @@ async function start(getFiles, { cacheAfterStart = false, coop = null, loadSlot 
             location.href = `${location.pathname}${rest ? `?${rest}` : ''}`;
             location.reload();
           };
-          // the replay is saved first (its id goes to the lobby's results); not if that hangs
-          const kept = Promise.race([recorded, new Promise((r) => setTimeout(r, 4000, null))]).then((id) => {
-            if (id) sessionStorage.setItem('gta2-last-replay', id);
-          }).catch(() => {});
-          Promise.all([reportMatch(coop), kept]).then(back, back);
+          reportMatch(coop).then(back, back);
           return;
         }
         setStatus(`The game exited (code ${code}). Reload the page to play again.`);
@@ -1219,11 +1195,7 @@ async function start(getFiles, { cacheAfterStart = false, coop = null, loadSlot 
       window.addEventListener(type, () => { if (!gamePaused) audio.resume(); }, true);
     }
     wireAudioButton(audio);
-    window.addEventListener('pagehide', () => {
-      saveRegistry(Module);
-      storage.flush();
-      if (coop && coop.recorder) coop.recorder.save(); // (as far as the browser lets it; also saved every few seconds)
-    });
+    window.addEventListener('pagehide', () => { saveRegistry(Module); storage.flush(); });
     document.addEventListener('visibilitychange', () => { if (document.hidden) storage.flush(); });
     wireSaveButtons(storage);
     $('game').hidden = false;
@@ -1253,13 +1225,13 @@ async function start(getFiles, { cacheAfterStart = false, coop = null, loadSlot 
     if (rc < 0) setStatus(`Could not start (code ${rc}).`, true);
     else {
       if (cacheAfterStart) setTimeout(() => cachePickedFiles(files), 3000);
-      if (!(coop && coop.replay)) count(coop ? `play/coop-${coop.mode}` : 'play/solo');
+      count(coop ? `play/coop-${coop.mode}` : 'play/solo');
       if (coop && coop.lobby.host) {
         count(`match/${coop.players.length}-players`);
         // how often each map is played (once per match, from the host), and this server's match history
         count(`map/${coop.district}`, { match: { map: coop.district, mode: coop.mode, players: coop.players.length } });
       }
-      if (!(coop && coop.replay)) startPlayClock(coop ? 'coop' : 'solo');
+      startPlayClock(coop ? 'coop' : 'solo');
     }
     // Map screen (M), minimap and waypoint: not in the original game (T33).
     const releaseAll = Module.cwrap('gta2_port_release_all_keys', null, []);
@@ -1275,6 +1247,8 @@ async function start(getFiles, { cacheAfterStart = false, coop = null, loadSlot 
     window.gta2.map = map;
     if (coop) {
       map.coop = coopView(Module, coop);
+      // Team modes draw opponent arrows in the crews' minimap colours.
+      map.applyHudArrows();
       // the latest standings with players in them (once the game has ended there is nothing left to read)
       let lastResults = null;
       coop.results = () => {
@@ -1287,19 +1261,10 @@ async function start(getFiles, { cacheAfterStart = false, coop = null, loadSlot 
       coop.startedAt = performance.now();
     }
     const chat = coop ? new CoopChat({
-      lobby: coop.lobby, mySlot: coop.mySlot, releaseKeys: releaseAll, readOnly: !!coop.replay,
+      lobby: coop.lobby, mySlot: coop.mySlot, releaseKeys: releaseAll,
       name: (slot) => (coop.players[slot] ? coop.players[slot].name : `Player ${slot + 1}`),
       colour: (slot) => PLAYER_COLOURS[slot % PLAYER_COLOURS.length],
     }) : null;
-    if (coop && coop.recorder) {
-      // the chat goes into the replay: what this player sends, and what comes in
-      const { lobby, recorder } = coop;
-      const shown = lobby.onChat;
-      const send = lobby.sendChat.bind(lobby);
-      lobby.onChat = (slot, text) => { recorder.message(slot, text); shown(slot, text); };
-      lobby.sendChat = (text) => { recorder.message(coop.mySlot, text); send(text); };
-    }
-    const replayBar = coop && coop.replay ? wireReplay(coop, map, chat, audio) : null;
     // Quick save and load (single player): a snapshot of the whole game.
     // Save states (single player): the Saves screen, the autosave after a job, Continue on the front page.
     const states = coop ? null : new SaveStates({ Module, renderer, map });
@@ -1320,7 +1285,7 @@ async function start(getFiles, { cacheAfterStart = false, coop = null, loadSlot 
       onChange: () => saveRegistry(Module), pause: pauseGame, onClose: () => canvas.focus(),
       gamepad: () => window.gta2.gamepad || null,
     });
-    Module.onOpenOptions = () => { if (!replayBar) controls.show(); }; // (the player watched may have pressed the key)
+    Module.onOpenOptions = () => controls.show();
     $('controls-open').addEventListener('click', () => controls.show());
     // Options: the settings without a toolbar button, applied at once (the language from the next game)
     const options = new OptionsScreen({
@@ -1342,12 +1307,7 @@ async function start(getFiles, { cacheAfterStart = false, coop = null, loadSlot 
       },
     });
     $('options-open').addEventListener('click', () => options.show());
-    // (a replay takes every other key: the game must not see this player's)
-    const replayKeys = (e, down) => controls.handleKey(e, down) || options.handleKey(e, down) || (!map.open && replayBar.handleKey(e, down)) ||
-      map.handleKey(e, down) || radioKeys(e, down) || (!!viewKeys.handle && viewKeys.handle(e, down)) || !!KEYS[e.code];
-    if (replayBar) {
-      keyHooks.filter = (e, down) => (['SELECT', 'INPUT'].includes((e.target || {}).tagName) && !controls.open && !options.open ? false : replayKeys(e, down));
-    } else keyHooks.filter = (e, down) => controls.handleKey(e, down) || options.handleKey(e, down) || (!!saves && saves.handleKey(e, down)) || (!!states && !map.open && states.handleKey(e, down)) ||
+    keyHooks.filter = (e, down) => controls.handleKey(e, down) || options.handleKey(e, down) || (!!saves && saves.handleKey(e, down)) || (!!states && !map.open && states.handleKey(e, down)) ||
       (!!chat && !map.open && chat.handleKey(e, down)) || map.handleKey(e, down) ||
       // only while playing: the game's menus take R and T as letters (the player's name)
       (!!(map.last && map.last.hasPlayer) && (radioKeys(e, down) || (!!viewKeys.handle && viewKeys.handle(e, down))));
@@ -1389,10 +1349,10 @@ async function start(getFiles, { cacheAfterStart = false, coop = null, loadSlot 
       map.touch = true; // the map screen's own touch buttons
       document.body.classList.add('touch'); // the desktop toolbar gives way to the touch buttons
     };
-    if (replayBar) { /* the bar has its own buttons, and the game takes none */ } else if (isTouchDevice() || params.has('touch')) showTouch();
+    if (isTouchDevice() || params.has('touch')) showTouch();
     else window.addEventListener('touchstart', showTouch, { once: true, passive: true });
     try {
-      if (!replayBar) window.gta2.gamepad = wireGamepad(handleKey, isPlaying, (code) => controls.rebound(code));
+      window.gta2.gamepad = wireGamepad(handleKey, isPlaying, (code) => controls.rebound(code));
     } catch (err) {
       console.warn('game pad support unavailable:', err); // never in the way of the keyboard or touch
     }
@@ -1519,9 +1479,7 @@ if (await initStats(serverConfig)) $('stats-faq').hidden = false; // anonymous p
 // movies): downloaded once with a progress bar and kept in this browser, like a game server's.
 const bundled = !onServer && await fetch('gamedata/manifest.json', { method: 'HEAD', cache: 'no-store' })
   .then((res) => res.ok).catch(() => false);
-if (pageParams.has('replay')) {
-  watchReplay(pageParams.get('replay'));
-} else if (onSite && !pageParams.has('coop')) {
+if (onSite && !pageParams.has('coop')) {
   wireServerHome();
 } else if (pageParams.has('devdata')) {
   Error.stackTraceLimit = 200;
@@ -1638,69 +1596,6 @@ async function coopFiles() {
   throw new Error('Choose your GTA2 folder once on the normal start page first, then come back to co-op.');
 }
 
-/** ?replay=<id>: plays a recording kept in this browser (web/replay.js). */
-async function watchReplay(id) {
-  for (const el of document.querySelectorAll('#picker > :not(h1):not(.credits-link)')) el.hidden = true;
-  document.querySelector('#picker h1').textContent = 'Replay';
-  try {
-    setStatus('Opening the replay…');
-    const file = await replayFile(id).catch(() => null);
-    if (!file) throw new Error('This replay is not in this browser. Open its file from the lobby.');
-    const replay = await readReplay(file);
-    if (!replay.ticks) throw new Error('This replay is empty.');
-    const { header } = replay;
-    await loadMaps();
-    const d = DISTRICTS[header.district];
-    if (!d) throw new Error(`This site does not have the replay's map (${header.label || header.district}).`);
-    if (onSite || bundled) serverGameFiles();
-    const files = await coopFiles();
-    const coop = { ...header, lobby: new ReplayLobby(header), replay, delay: 1, clock: true, predict: false };
-    start(async () => files, { coop, cacheAfterStart: needsCaching() });
-  } catch (err) {
-    setStatus(err.message || String(err), true);
-    const back = Object.assign(document.createElement('a'), { href: replayExit(), textContent: 'Back to the lobby' });
-    $('picker').append(Object.assign(document.createElement('p'), {}));
-    $('picker').lastElementChild.append(back);
-  }
-}
-
-/** The lobby's address, from a replay's. */
-function replayExit() {
-  const search = new URLSearchParams(location.search);
-  search.delete('replay');
-  const rest = search.toString().replace(/=(&|$)/g, '$1');
-  return `${location.pathname}${rest ? `?${rest}` : ''}`;
-}
-
-function leaveReplay() {
-  location.href = replayExit();
-}
-
-/** Watching a replay: its controls, and what the rest of the page shows of it. */
-function wireReplay(coop, map, chat, audio) {
-  const { player, replay } = coop;
-  const name = (slot) => (player.ghostRace ? replay.header.players[replay.header.mySlot] : replay.header.players[slot] || {}).name || `Player ${slot + 1}`;
-  const bar = new ReplayBar({ player, name, onExit: leaveReplay });
-  player.onView = (slot) => { if (!player.ghostRace) coop.setView(slot); };
-  player.onChat = (slot, text) => chat.add(slot, text);
-  player.onGhost = (slot, g) => coop.lobby.onGhost(slot, g);
-  player.onGhostReset = () => { for (const slot of [...coop.ghosts.states.keys()]) coop.ghosts.remove(slot); };
-  player.onQuiet = (quiet) => {
-    if (!audio.ctx) return;
-    if (quiet) audio.ctx.suspend().catch(() => {}); else audio.resume();
-  };
-  document.body.classList.add('replay');
-  // above the tools, however many rows those take
-  new ResizeObserver(() => document.body.style.setProperty('--tools-height', `${$('tools').offsetHeight}px`)).observe($('tools'));
-  if (coop.mapChanged) toast('The map has changed since this was recorded: the replay may play out differently.', true);
-  else {
-    buildId().then((id) => {
-      if (replay.header.build && replay.header.build !== id) toast('Recorded with another version of the game: it may play out differently.');
-    }, () => {});
-  }
-  return bar;
-}
-
 /**
  * Saved crews (D21): a finished Gang Wars match of a minute or more goes to the
  * game server, once per match (every player reports; the server keeps the first).
@@ -1752,17 +1647,6 @@ function showLastResults() {
     });
   }
   box.replaceChildren(h, table);
-  let replay = null;
-  try { replay = sessionStorage.getItem('gta2-last-replay'); sessionStorage.removeItem('gta2-last-replay'); } catch { /* storage unavailable */ }
-  if (replay) {
-    // (in a new tab: the room stays open in this one)
-    const row = Object.assign(document.createElement('p'), { className: 'replay-actions' });
-    row.append(Object.assign(document.createElement('a'), { href: replayAddress(replay), target: '_blank', textContent: 'Watch the replay' }));
-    const save = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Download it' });
-    save.addEventListener('click', () => downloadReplay(replay).catch((err) => setStatus(err.message, true)));
-    row.append(save);
-    box.append(row);
-  }
   if (r.reputation) {
     const rep = document.createElement('p');
     rep.className = 'mode-help';
@@ -1770,90 +1654,6 @@ function showLastResults() {
     box.append(rep);
   }
   box.hidden = false;
-}
-
-/** The address a recording is watched at. */
-function replayAddress(id) {
-  const search = new URLSearchParams(location.search);
-  search.delete('testmap');
-  search.set('replay', id);
-  return `${location.pathname}?${search.toString().replace(/=(&|$)/g, '$1')}`;
-}
-
-/** Saves a recording as a file. */
-async function downloadReplay(id) {
-  const file = await replayFile(id);
-  if (!file) throw new Error('This replay is no longer in this browser.');
-  const { header } = await readReplay(file);
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(file);
-  a.download = replayFileName(header);
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-}
-
-/** The lobby's replays: the matches recorded in this browser, and files. */
-async function wireReplays() {
-  const box = $('coop-replays');
-  const show = async () => {
-    const all = await listReplays();
-    $('coop-replays-count').textContent = all.length ? `(${all.length})` : '';
-    $('coop-replays-list').replaceChildren(...(all.length ? all.map((r) => {
-      const h = r.header;
-      const row = Object.assign(document.createElement('div'), { className: 'room' });
-      const map = Object.assign(document.createElement('b'), { textContent: h.label || h.district });
-      const info = Object.assign(document.createElement('span'), {
-        className: 'who',
-        textContent: `${h.test ? 'Map test' : MODES[h.mode] || h.mode} ·${new Date(h.startedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · ` +
-          `${replayLength(h.ticks)} · ${h.players.map((p) => p.name).join(', ')}${r.opened ? ' · from a file' : ''}`,
-      });
-      const actions = Object.assign(document.createElement('span'), { className: 'replay-actions' });
-      const watch = Object.assign(document.createElement('a'), { href: replayAddress(r.id), textContent: 'Watch' });
-      // in a room: a new tab, so the room stays open
-      watch.addEventListener('click', () => { watch.target = window.gta2Lobby ? '_blank' : ''; });
-      const save = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Download', title: `${Math.max(1, Math.round(r.size / 1024))} KB` });
-      save.addEventListener('click', () => downloadReplay(r.id).catch((err) => setStatus(err.message, true)));
-      const remove = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Delete' });
-      remove.addEventListener('click', async () => {
-        if (remove.textContent === 'Delete') {
-          remove.textContent = 'Really delete?';
-          setTimeout(() => { remove.textContent = 'Delete'; }, 3000);
-          return;
-        }
-        await deleteReplay(r.id).catch((err) => setStatus(err.message, true));
-        show();
-      });
-      actions.append(watch, save, remove);
-      row.append(map, info, actions);
-      return row;
-    }) : [Object.assign(document.createElement('p'), { className: 'mode-help', textContent: 'None yet: your matches are recorded here as you play them.' })]));
-  };
-  $('coop-record').checked = recordingOn();
-  $('coop-record').addEventListener('change', () => setRecordingOn($('coop-record').checked));
-  const open = async (file) => {
-    try {
-      const id = await addReplayFile(file);
-      setStatus('');
-      box.open = true;
-      await show();
-      if (!window.gta2Lobby) location.href = replayAddress(id);
-    } catch (err) { setStatus(err.message || String(err), true); }
-  };
-  $('coop-replay-file').accept = FILE_EXT;
-  $('coop-replay-file').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    e.target.value = '';
-    if (file) open(file);
-  });
-  // a replay file dropped on the lobby
-  window.addEventListener('dragover', (e) => { if (!$('picker').hidden) e.preventDefault(); });
-  window.addEventListener('drop', (e) => {
-    const file = e.dataTransfer && [...e.dataTransfer.files].find((f) => f.name.toLowerCase().endsWith(FILE_EXT));
-    if ($('picker').hidden) return;
-    e.preventDefault();
-    if (file) open(file);
-  });
-  await show();
 }
 
 /** ?coop: the co-op lobby (D20). */
@@ -2017,14 +1817,7 @@ function wireCoopLobby() {
   let savedCrew = '';
   try { savedCrew = localStorage.getItem('gta2-port-coop-crew') || ''; } catch { /* storage unavailable */ }
   $('coop-crew').value = savedCrew;
-  // this player's crew: joined from a card, typed as a new name, or '' to leave (remembered for next time)
-  const setCrew = (name) => {
-    savedCrew = String(name || '').trim().slice(0, 16);
-    $('coop-crew').value = savedCrew;
-    try { localStorage.setItem('gta2-port-coop-crew', savedCrew); } catch { /* storage unavailable */ }
-    if (lobby) lobby.setCrew(savedCrew);
-  };
-  // host: the room's teams by player name, so they are there again when everyone comes back
+  // The host keeps the full room roster by player name, so team cards reappear as members rejoin.
   const teamRosterKey = (code) => `gta2-port-coop-team-roster:${code}`;
   const loadTeamRoster = (code) => {
     try {
@@ -2032,19 +1825,25 @@ function wireCoopLobby() {
       if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
       return Object.fromEntries(Object.entries(saved)
         .filter(([name, team]) => typeof name === 'string' && name.length <= 16 && typeof team === 'string' && team.length <= 16)
-        .slice(0, 2 * MAX_PLAYERS));
+        .slice(0, MAX_PLAYERS));
     } catch { return {}; }
   };
   const saveTeamRoster = (code, roster) => {
     try { localStorage.setItem(teamRosterKey(code), JSON.stringify(roster || {})); } catch { /* storage unavailable */ }
+  };
+  // this player's crew: joined from a card, typed as a new name, or '' to leave (remembered for next time)
+  const setCrew = (name) => {
+    savedCrew = String(name || '').trim().slice(0, 16);
+    $('coop-crew').value = savedCrew;
+    try { localStorage.setItem('gta2-port-coop-crew', savedCrew); } catch { /* storage unavailable */ }
+    if (lobby) lobby.setCrew(savedCrew);
   };
   const HELP = {
     roam: 'Explore and cause trouble together. Friendly fire is your choice.',
     wars: 'Crews fight crews. Each crew sides with one of the district\'s gangs: its members leave you alone, the rival gangs hunt you. ' +
       'No friendly fire inside a crew. The crew with the most points wins.',
     ffa: 'Everyone against everyone, GTA2\'s own frag game: first to the kill limit wins.',
-    teamffa: 'Teams fight teams in GTA2\'s frag game. Team-mates can share cars and cannot hurt each other. Kills count for the whole team: ' +
-      'the first team to the frag limit wins. In a district with street gangs, each team also sides with a gang.',
+    teamffa: 'Teams fight teams. Team-mates can share cars and cannot hurt each other. Kills count for the whole team; first team to the frag limit wins. Maps with street gangs also have gang selection.',
     points: 'Everyone against everyone, GTA2\'s points game: score points (cash) any way you can. First to the target, or the most when time runs out, wins.',
     tag: 'GTA2\'s tag game: one player is "it", and whoever kills them is it next. The longest time as it wins. ' +
       `With no time limit set, it lasts ${TAG_MINUTES} minutes.`,
@@ -2059,7 +1858,7 @@ function wireCoopLobby() {
       const li = document.createElement('li');
       li.textContent = `${p.name}${i === 0 ? ' (host)' : ''}${lobby && p.id === lobby.t.id ? ' — you' : ''}` +
         (p.ping ? ` · ${p.ping} ms` : '');
-      const crew = TEAM_MODES.includes(s.mode) && crews.find((c) => c.name === p.crew);
+      const crew = ['wars', 'teamffa'].includes(s.mode) && crews.find((c) => c.name === p.crew);
       if (crew) {
         const tag = document.createElement('span');
         tag.className = 'crewtag';
@@ -2125,10 +1924,10 @@ function wireCoopLobby() {
     $('coop-needed').textContent = room ? `Players: 1 to ${isGhostRace(s.pacing) ? roomSize(s) : room.maxPlayers || MAX_PLAYERS}` : '';
     for (const el of document.querySelectorAll('#coop [data-modes]')) el.hidden = !el.dataset.modes.split(' ').includes(s.mode);
     $('coop-mode-help').textContent = HELP[s.mode] || '';
-    // Gang Wars and Frag-Game Teams: the teams, and in a district with street gangs their sides
+    // Gang Wars and Frag-Game Teams: player-created teams, with gang sides where the map has gangs.
     const names = [...new Set([...crews.map((c) => c.name), ...known.map((c) => c.name)])];
     $('coop-crew-list').replaceChildren(...names.map((n) => Object.assign(document.createElement('option'), { value: n })));
-    // the teams as cards. Anyone joins or switches with a click (or types a new crew name);
+    // Team modes: the crews as cards. Anyone joins or switches with a click (or types a new team name);
     // the crew's own members pick its gang. Nothing is assigned for them.
     const myId = lobby ? lobby.t.id : null;
     const mine = lobby ? (lobby.players.find((p) => p.id === myId) || {}).crew : '';
@@ -2141,29 +1940,29 @@ function wireCoopLobby() {
       name.textContent = c.name;
       row.append(name);
       const member = c.name === mine;
-      if (!GANGS[s.district]) {
-        // (no gangs to side with)
-      } else if (member || host) {
-        const pick = document.createElement('select');
-        pick.append(Object.assign(document.createElement('option'), { value: '', textContent: 'Pick a gang…' }));
-        for (const [code, label] of GANGS[s.district] || []) {
-          const held = taken.has(code) && c.side !== code;
-          pick.append(Object.assign(document.createElement('option'), { value: code, textContent: held ? `${label} (taken)` : label, disabled: held }));
+      const gangs = GANGS[s.district] || [];
+      if (gangs.length) {
+        if (member || host) {
+          const pick = document.createElement('select');
+          pick.append(Object.assign(document.createElement('option'), { value: '', textContent: 'Pick a gang…' }));
+          for (const [code, label] of gangs) {
+            const held = taken.has(code) && c.side !== code;
+            pick.append(Object.assign(document.createElement('option'), { value: code, textContent: held ? label + ' (taken)' : label, disabled: held }));
+          }
+          pick.value = c.side || '';
+          pick.addEventListener('change', () => (member ? lobby.pickSide(pick.value) : lobby.setSettings({ sides: { ...lobby.settings.sides, [c.name]: pick.value || undefined } })));
+          row.append(pick);
+        } else {
+          const gang = document.createElement('span');
+          gang.textContent = c.gang ? 'sides with ' + c.gang : 'has not picked a gang';
+          row.append(gang);
         }
-        pick.value = c.side || '';
-        pick.addEventListener('change', () => (member ? lobby.pickSide(pick.value) : lobby.setSettings({ sides: { ...lobby.settings.sides, [c.name]: pick.value || undefined } })));
-        row.append(pick);
-      } else {
-        const gang = document.createElement('span');
-        gang.textContent = c.gang ? `sides with ${c.gang}` : 'has not picked a gang';
-        row.append(gang);
       }
       const who = document.createElement('span');
       who.className = 'who';
-      // (saved crews: Gang Wars only)
-      const saved = s.mode === 'wars' && known.find((k) => k.name.toLowerCase() === c.name.toLowerCase());
+      const saved = s.mode === 'wars' ? known.find((k) => k.name.toLowerCase() === c.name.toLowerCase()) : null;
       who.textContent = lobby.players.filter((p) => p.crew === c.name).map((p) => p.name).join(', ') +
-        (s.mode !== 'wars' ? '' : saved ? ` · reputation ${saved.reputation}, ${saved.wins} wins` : ' · new crew');
+        (s.mode === 'wars' ? (saved ? ' · reputation ' + saved.reputation + ', ' + saved.wins + ' wins' : ' · new crew') : '');
       row.append(who);
       const button = document.createElement('button');
       button.type = 'button';
@@ -2176,12 +1975,10 @@ function wireCoopLobby() {
     if (loners.length) {
       const note = document.createElement('p');
       note.className = 'mode-help';
-      const what = s.mode === 'wars' ? 'crew' : 'team';
-      note.textContent = `No ${what} yet: ${loners.join(', ')}. Join a ${what} above, or type a new ${what} name.`;
+      note.textContent = 'No ' + (s.mode === 'teamffa' ? 'team' : 'crew') + ' yet: ' + loners.join(', ') + '. Join one above, or type a new name.';
       cards.push(note);
     }
     $('coop-crews').replaceChildren(...cards);
-    // (the host's own is in the lobby from the start: CoopLobby's crew, or the room's remembered teams)
     if (lobby && !crewSent && savedCrew && !lobby.host && lobby.hostId) { crewSent = true; lobby.setCrew(savedCrew); }
     $('coop-start').hidden = !host;
     const why = host ? lobby.startProblem() : '';
@@ -2242,12 +2039,12 @@ function wireCoopLobby() {
       for (const b of ['coop-host', 'coop-join']) $(b).disabled = false;
       return;
     }
-    const teamRoster = host ? {
+    const restoredRoster = host ? {
       ...(rematch && rematch.code === code && rematch.teamRoster && typeof rematch.teamRoster === 'object' ? rematch.teamRoster : {}),
       ...loadTeamRoster(code),
     } : {};
     lobby = new CoopLobby(transport, {
-      name, host, crew: savedCrew, teamRoster,
+      name, host, crew: savedCrew, teamRoster: restoredRoster,
       onChange: () => { if (host && lobby) saveTeamRoster(code, lobby.teamRoster); render(); },
       onStart: async (match) => {
         clearInterval(pinger);
@@ -2339,7 +2136,7 @@ function wireCoopLobby() {
       if (!d) { setStatus(`There is no map "${testMap}" on this site.`, true); return; }
       await open(true);
       if (!lobby) return;
-      lobby.setSettings({ district: testMap, public: false, ...(d.lighting ? { lighting: d.lighting } : {}), ...(TEAM_MODES.includes(lobby.settings.mode) ? { mode: 'roam' } : {}) });
+      lobby.setSettings({ district: testMap, public: false, ...(d.lighting ? { lighting: d.lighting } : {}), ...(['wars', 'teamffa'].includes(lobby.settings.mode) ? { mode: 'roam' } : {}) });
       const problem = lobby.startProblem();
       if (problem) { setStatus(problem, true); return; }
       lobby.start();
@@ -2376,7 +2173,6 @@ function wireCoopLobby() {
   $('coop-police').addEventListener('change', () => lobby && lobby.setSettings({ police: $('coop-police').checked }));
   $('coop-crew').addEventListener('change', () => setCrew($('coop-crew').value));
   showLastResults();
-  wireReplays();
   render();
 }
 

@@ -9,6 +9,7 @@ import { scoreboardKey } from './controls.js?v=2be7b4f9ff';
 const PX = 16;            // map image pixels per block (256 blocks -> 4096 px)
 const ROWS_PER_CHUNK = 8; // block rows rendered per step while building the image
 const MINIMAP_KEY = 'gta2-port-minimap';
+const HUD_ARROWS_KEY = 'gta2-port-hud-arrows';
 const ENEMY_RANGE = 24; // blocks: how close an enemy player must be to show on the map and radar
 const WAYPOINT_REACHED = 2; // blocks: this close, the waypoint is reached and goes
 const FX = 16384;         // Fix16: 1.0 block
@@ -123,6 +124,7 @@ export class Gta2Map {
     this.wp = null; // waypoint: this session only, cleared when a district loads
     try { localStorage.removeItem('gta2-port-waypoints'); } catch { /* storage unavailable */ } // older builds kept it
     this.minimapOn = loadJson(MINIMAP_KEY, true);
+    this.hudArrowsOn = loadJson(HUD_ARROWS_KEY, true);
     this.applyHudArrows();
     this.open = false;
     this.view = { cx: 128, cy: 128, scale: 12 }; // map screen: centre (blocks), pixels per block
@@ -950,11 +952,18 @@ export class Gta2Map {
     const radarOn = !!(vp && this.minimapOn && this.image);
     if (this.radar.hidden !== !radarOn) this.radar.hidden = !radarOn;
     if (radarOn) this.drawMinimap(s, vp);
-    // the rest only when there is something to show
+    // In team modes the native HUD arrows use fixed player-slot colours. Replace those with
+    // canvas arrows so opponents use the same crew colours as their markers on the minimap.
+    const teamArrows = !!(this.coop && ['wars', 'teamffa'].includes(this.coop.mode) && this.hudArrowsOn);
     const wp = vp && this.waypoint;
     const wpNear = !!(wp && Math.hypot(wp.x - s.x, wp.y - s.y) <= 50);
     const others = vp && this.coop ? this.otherPlayers().filter((o) => o.onMap) : [];
-    const needed = !!vp && (wpNear || others.length > 0 || (this.coop && this.showScores));
+    // Enemy HUD arrows must not use the minimap's close-range filter: players can be
+    // valid match participants even when they are outside the minimap/radar range.
+    const arrowTargets = teamArrows && vp
+      ? this.coop.players().filter((p) => !p.me && p.inGame && !p.ally)
+      : [];
+    const needed = !!vp && (wpNear || others.length > 0 || arrowTargets.length > 0 || (this.coop && this.showScores));
     if (this.overlay.hidden !== !needed) this.overlay.hidden = !needed;
     if (!needed) return;
     const c = this.overlay;
@@ -964,6 +973,7 @@ export class Gta2Map {
     ctx.clearRect(0, 0, w, h);
     if (wpNear) this.drawWaypointOnView(ctx, s, wp, vp);
     if (this.coop) {
+      if (teamArrows) this.drawTeamEnemyArrowsOnView(ctx, s, vp, arrowTargets);
       this.drawNamesOnView(ctx, s, vp);
       if (this.showScores) this.drawScoreboard(ctx, vp.x + vp.w / 2, vp.y + vp.h * 0.22, 'center');
     }
@@ -980,6 +990,26 @@ export class Gta2Map {
     const me = this.last;
     return this.players.filter((p) => !p.me && p.inGame &&
       (p.ally || !me || !me.hasPlayer || Math.hypot(p.x - me.x, p.y - me.y) <= ENEMY_RANGE));
+  }
+
+  /** Team-coloured opponent arrows around the player, matching the minimap markers. */
+  drawTeamEnemyArrowsOnView(ctx, s, vp, opponents) {
+    const k = vp.w / vp.refW;
+    // Keep indicators in a stable ring at the centre of the actual game viewport.
+    // Use world-space player deltas for direction, not the minimap's onMap/range filter
+    // or a camera projection that can move the player's projected point off the ring.
+    const cx = vp.x + vp.w / 2, cy = vp.y + vp.h / 2;
+    const radius = 54 * k;
+    for (const o of opponents) {
+      const dx = o.x - s.x, dy = o.y - s.y;
+      if (Math.hypot(dx, dy) < 0.001) continue;
+      const angle = Math.atan2(dy, dx);
+      ctx.save();
+      ctx.globalAlpha = 0.8;
+      this.drawArrow(ctx, cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius,
+        angle, 10 * k, o.colour);
+      ctx.restore();
+    }
   }
 
   /** Co-op: each other player's name above them in the game view. */
@@ -1316,11 +1346,17 @@ export class Gta2Map {
   setMinimap(on) {
     this.minimapOn = on;
     saveJson(MINIMAP_KEY, on);
+  }
+
+  setHudArrows(on) {
+    this.hudArrowsOn = on;
+    saveJson(HUD_ARROWS_KEY, on);
     this.applyHudArrows();
   }
 
-  /** The game's own gang/mission arrows are drawn only while the minimap (which shows them) is off. */
+  /** Keep native arrows outside team modes; team modes draw opponents in their crew colours. */
   applyHudArrows() {
-    this.Module.ccall('gta2_port_set_hud_arrows', null, ['number'], [this.minimapOn ? 0 : 1]);
+    const teamMode = this.coop && ['wars', 'teamffa'].includes(this.coop.mode);
+    this.Module.ccall('gta2_port_set_hud_arrows', null, ['number'], [this.hudArrowsOn && !teamMode ? 1 : 0]);
   }
 }
