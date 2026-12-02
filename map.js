@@ -987,27 +987,27 @@ export class Gta2Map {
       (p.ally || !me || !me.hasPlayer || Math.hypot(p.x - me.x, p.y - me.y) <= ENEMY_RANGE));
   }
 
-  /** Team-coloured opponent arrows at the game-view edge, matching the minimap markers. */
+  /** Team-coloured opponent arrows around the player, matching the minimap markers. */
   drawTeamEnemyArrowsOnView(ctx, s, vp, others) {
     const perBlock = (640 * s.zoom) / Math.max(1, s.camZ - s.z + 8);
     const k = vp.w / vp.refW;
     const cx = vp.x + vp.w / 2, cy = vp.y + vp.h / 2;
-    // Keep arrows clear of the HUD band at the top and the edge of the game canvas.
-    const left = vp.x + 24, right = vp.x + vp.w - 24;
-    const top = vp.y + Math.max(70 * k, 28), bottom = vp.y + vp.h - 24;
+    const px = cx + (s.x - s.camX) * perBlock * k;
+    const py = cy + (s.y - s.camY) * perBlock * k;
+    const radius = 42 * k;
     for (const o of others) {
+      // Only opponents get arrows; team-mates remain identifiable by their minimap markers.
       if (!o.onMap || o.ally) continue;
-      const x = cx + (o.x - s.camX) * perBlock * k;
-      const y = cy + (o.y - s.camY) * perBlock * k;
-      const dx = x - cx, dy = y - cy;
-      // An enemy already inside the view does not need a direction marker.
-      if (x >= left && x <= right && y >= top && y <= bottom) continue;
-      if (Math.abs(dx) + Math.abs(dy) < 0.001) continue;
-      const tx = dx > 0 ? (right - cx) / dx : dx < 0 ? (left - cx) / dx : Infinity;
-      const ty = dy > 0 ? (bottom - cy) / dy : dy < 0 ? (top - cy) / dy : Infinity;
-      const t = Math.min(tx > 0 ? tx : Infinity, ty > 0 ? ty : Infinity);
-      if (!Number.isFinite(t)) continue;
-      this.drawArrow(ctx, cx + dx * t, cy + dy * t, Math.atan2(dy, dx), 14, o.colour);
+      const ox = cx + (o.x - s.camX) * perBlock * k;
+      const oy = cy + (o.y - s.camY) * perBlock * k;
+      const dx = ox - px, dy = oy - py;
+      const distance = Math.hypot(dx, dy);
+      if (distance < 0.001) continue;
+      // Keep every opponent indicator in a fixed ring around the player's on-screen position,
+      // regardless of whether that opponent is currently inside the camera view.
+      const angle = Math.atan2(dy, dx);
+      this.drawArrow(ctx, px + Math.cos(angle) * radius, py + Math.sin(angle) * radius,
+        angle, 14 * k, o.colour);
     }
   }
 
