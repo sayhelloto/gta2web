@@ -16,7 +16,7 @@ import { Gta2Renderer } from './renderer.js?v=2be7b4f9ff';
 import { SaveStorage } from './storage.js?v=2be7b4f9ff';
 import { EFFECTS_VOLUME_KEY, Gta2Audio } from './audio.js?v=2be7b4f9ff';
 import { GameFileCache, MapFileCache, downloadFreeware, gunzip, unpackInstallerFile } from './gamefiles.js?v=2be7b4f9ff';
-import { Gta2Map, exportDiscovery, importDiscovery } from './map.js?v=2be7b4f9ff';
+import { Gta2Map, exportDiscovery, importDiscovery } from './map.js?v=2be7b4f9ff-arrows';
 import { hideLanding, landingProgress, showContinue, showLanding, showLeaderboard } from './landing.js?v=2be7b4f9ff';
 import { count, initStats, startPlayClock } from './stats.js?v=2be7b4f9ff';
 import { CoopChat } from './chat.js?v=2be7b4f9ff';
@@ -278,11 +278,15 @@ function wireMapButtons(map) {
     else if (!map.show()) setStatus('The map opens during play.');
   });
   const mini = $('minimap-toggle');
+  const arrows = $('hud-arrows-toggle');
   const apply = () => {
     mini.setAttribute('aria-pressed', String(map.minimapOn));
     mini.textContent = map.minimapOn ? 'Minimap' : 'Minimap off';
+    arrows.setAttribute('aria-pressed', String(map.hudArrowsOn));
+    arrows.textContent = map.hudArrowsOn ? 'Arrows' : 'Arrows off';
   };
   mini.addEventListener('click', () => { map.setMinimap(!map.minimapOn); apply(); $('screen').focus(); });
+  arrows.addEventListener('click', () => { map.setHudArrows(!map.hudArrowsOn); apply(); $('screen').focus(); });
   apply();
 }
 
