@@ -999,13 +999,16 @@ export class Gta2Map {
     // Use world-space player deltas for direction, not the minimap's onMap/range filter
     // or a camera projection that can move the player's projected point off the ring.
     const cx = vp.x + vp.w / 2, cy = vp.y + vp.h / 2;
-    const radius = 42 * k;
+    const radius = 54 * k;
     for (const o of opponents) {
       const dx = o.x - s.x, dy = o.y - s.y;
       if (Math.hypot(dx, dy) < 0.001) continue;
       const angle = Math.atan2(dy, dx);
+      ctx.save();
+      ctx.globalAlpha = 0.8;
       this.drawArrow(ctx, cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius,
-        angle, 14 * k, o.colour);
+        angle, 10 * k, o.colour);
+      ctx.restore();
     }
   }
 
