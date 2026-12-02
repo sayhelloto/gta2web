@@ -9,6 +9,7 @@ import { scoreboardKey } from './controls.js?v=2be7b4f9ff';
 const PX = 16;            // map image pixels per block (256 blocks -> 4096 px)
 const ROWS_PER_CHUNK = 8; // block rows rendered per step while building the image
 const MINIMAP_KEY = 'gta2-port-minimap';
+const HUD_ARROWS_KEY = 'gta2-port-hud-arrows';
 const ENEMY_RANGE = 24; // blocks: how close an enemy player must be to show on the map and radar
 const WAYPOINT_REACHED = 2; // blocks: this close, the waypoint is reached and goes
 const FX = 16384;         // Fix16: 1.0 block
@@ -123,6 +124,7 @@ export class Gta2Map {
     this.wp = null; // waypoint: this session only, cleared when a district loads
     try { localStorage.removeItem('gta2-port-waypoints'); } catch { /* storage unavailable */ } // older builds kept it
     this.minimapOn = loadJson(MINIMAP_KEY, true);
+    this.hudArrowsOn = loadJson(HUD_ARROWS_KEY, true);
     this.applyHudArrows();
     this.open = false;
     this.view = { cx: 128, cy: 128, scale: 12 }; // map screen: centre (blocks), pixels per block
@@ -1316,11 +1318,16 @@ export class Gta2Map {
   setMinimap(on) {
     this.minimapOn = on;
     saveJson(MINIMAP_KEY, on);
+  }
+
+  setHudArrows(on) {
+    this.hudArrowsOn = on;
+    saveJson(HUD_ARROWS_KEY, on);
     this.applyHudArrows();
   }
 
-  /** The game's own gang/mission arrows are drawn only while the minimap (which shows them) is off. */
+  /** The game's original gang/mission arrows, independently of the minimap. */
   applyHudArrows() {
-    this.Module.ccall('gta2_port_set_hud_arrows', null, ['number'], [this.minimapOn ? 0 : 1]);
+    this.Module.ccall('gta2_port_set_hud_arrows', null, ['number'], [this.hudArrowsOn ? 1 : 0]);
   }
 }
