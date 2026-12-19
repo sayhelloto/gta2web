@@ -281,8 +281,14 @@ function wireMapButtons(map) {
   const apply = () => {
     mini.setAttribute('aria-pressed', String(map.minimapOn));
     mini.textContent = map.minimapOn ? 'Minimap' : 'Minimap off';
+    const teamMode = map.coop && ['wars', 'teamffa'].includes(map.coop.mode);
     arrows.setAttribute('aria-pressed', String(map.hudArrowsOn));
-    arrows.textContent = map.hudArrowsOn ? 'Arrows' : 'Arrows off';
+    arrows.textContent = teamMode
+      ? (map.hudArrowsOn ? 'Team arrows' : 'Classic arrows')
+      : (map.hudArrowsOn ? 'Arrows' : 'Arrows off');
+    arrows.title = teamMode
+      ? 'Switch between crew-coloured team arrows and the original GTA arrows'
+      : 'Show or hide the original gang and mission arrows around the player';
   };
   mini.addEventListener('click', () => { map.setMinimap(!map.minimapOn); apply(); $('screen').focus(); });
   arrows.addEventListener('click', () => { map.setHudArrows(!map.hudArrowsOn); apply(); $('screen').focus(); });
