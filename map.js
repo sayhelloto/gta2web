@@ -1357,9 +1357,12 @@ export class Gta2Map {
     this.applyHudArrows();
   }
 
-  /** Keep native arrows outside team modes; team modes draw opponents in their crew colours. */
+  /** Team modes: choose crew-coloured overlay arrows or the original GTA arrows. */
   applyHudArrows() {
     const teamMode = this.coop && ['wars', 'teamffa'].includes(this.coop.mode);
-    this.Module.ccall('gta2_port_set_hud_arrows', null, ['number'], [this.hudArrowsOn && !teamMode ? 1 : 0]);
+    // In team modes the toggle selects a style: on = crew-coloured overlay, off = original HUD arrows.
+    // Outside team modes it keeps its original show/hide behaviour.
+    const showNative = teamMode ? !this.hudArrowsOn : this.hudArrowsOn;
+    this.Module.ccall('gta2_port_set_hud_arrows', null, ['number'], [showNative ? 1 : 0]);
   }
 }
