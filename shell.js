@@ -282,16 +282,17 @@ function wireMapButtons(map) {
     mini.setAttribute('aria-pressed', String(map.minimapOn));
     mini.textContent = map.minimapOn ? 'Minimap' : 'Minimap off';
     const teamMode = map.coop && ['wars', 'teamffa'].includes(map.coop.mode);
-    arrows.setAttribute('aria-pressed', String(map.hudArrowsOn));
+    const mode = map.hudArrowMode;
+    arrows.setAttribute('aria-pressed', String(mode !== 'off'));
     arrows.textContent = teamMode
-      ? (map.hudArrowsOn ? 'Team arrows' : 'Classic arrows')
-      : (map.hudArrowsOn ? 'Arrows' : 'Arrows off');
+      ? ({ team: 'Team arrows', classic: 'Classic arrows', off: 'Arrows off' }[mode] || 'Team arrows')
+      : (mode === 'off' ? 'Arrows off' : 'Arrows');
     arrows.title = teamMode
-      ? 'Switch between crew-coloured team arrows and the original GTA arrows'
+      ? 'Cycle between team-coloured arrows, classic GTA arrows and arrows off'
       : 'Show or hide the original gang and mission arrows around the player';
   };
   mini.addEventListener('click', () => { map.setMinimap(!map.minimapOn); apply(); $('screen').focus(); });
-  arrows.addEventListener('click', () => { map.setHudArrows(!map.hudArrowsOn); apply(); $('screen').focus(); });
+  arrows.addEventListener('click', () => { map.cycleHudArrows(); apply(); $('screen').focus(); });
   apply();
 }
 
