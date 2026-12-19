@@ -1011,7 +1011,7 @@ export class Gta2Map {
       if (Math.hypot(dx, dy) < 0.001) continue;
       const angle = Math.atan2(dy, dx);
       ctx.save();
-      ctx.globalAlpha = o.ally ? 0.4 : 0.8;
+      ctx.globalAlpha = o.ally ? 0.3 : 0.8;
       this.drawArrow(ctx, cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius,
         angle, 10 * k, o.colour);
       ctx.restore();
