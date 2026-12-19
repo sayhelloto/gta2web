@@ -992,15 +992,18 @@ export class Gta2Map {
       (p.ally || !me || !me.hasPlayer || Math.hypot(p.x - me.x, p.y - me.y) <= ENEMY_RANGE));
   }
 
-  /** Team-coloured opponent arrows around the player, matching the minimap markers. */
+  /** Team-coloured opponent arrows around the player's on-screen position. */
   drawTeamEnemyArrowsOnView(ctx, s, vp, opponents) {
     const k = vp.w / vp.refW;
-    // Keep indicators in a stable ring at the centre of the actual game viewport.
-    // Use world-space player deltas for direction, not the minimap's onMap/range filter
-    // or a camera projection that can move the player's projected point off the ring.
-    const cx = vp.x + vp.w / 2, cy = vp.y + vp.h / 2;
+    // In a car the camera follows the vehicle, so the player is no longer at the
+    // viewport centre. Project the player with the same camera transform as the
+    // game view (and the name tags) so the arrows stay attached to the player.
+    const perBlock = (640 * s.zoom) / Math.max(1, s.camZ - s.z + 8);
+    const cx = vp.x + vp.w / 2 + (s.x - s.camX) * perBlock * k;
+    const cy = vp.y + vp.h / 2 + (s.y - s.camY) * perBlock * k;
     const radius = 54 * k;
     for (const o of opponents) {
+      // Direction is player-relative, independent of where the camera is looking.
       const dx = o.x - s.x, dy = o.y - s.y;
       if (Math.hypot(dx, dy) < 0.001) continue;
       const angle = Math.atan2(dy, dx);
