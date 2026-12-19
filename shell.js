@@ -411,6 +411,9 @@ function seedRegistry(Module, langLetter = 'e') {
   setDword(`${REG_ROOT}\\screen`, 'do_play_movie', 0);
   // The Options screen's game language (web/gamelang.js), over anything saved
   setString(`${REG_ROOT}\\option`, 'language', langLetter);
+  // Hide the original in-game multiplayer name labels. The browser overlay draws
+  // its own player names separately in map.js (drawNamesOnView).
+  setDword(`${REG_ROOT}\\Network`, 'show_player_names', 0);
   // The game's own car handling (data/nyc.gci) unless a community map names its own (setupCoop)
   setString(`${REG_ROOT}\\debug`, 'carname', '');
 }
