@@ -124,7 +124,10 @@ export class Gta2Map {
     this.wp = null; // waypoint: this session only, cleared when a district loads
     try { localStorage.removeItem('gta2-port-waypoints'); } catch { /* storage unavailable */ } // older builds kept it
     this.minimapOn = loadJson(MINIMAP_KEY, true);
-    this.hudArrowsOn = loadJson(HUD_ARROWS_KEY, true);
+    const savedArrowMode = loadJson(HUD_ARROWS_KEY, true);
+    // Migrate the former on/off setting: false was the old "Arrows off" option.
+    this.hudArrowMode = ['team', 'classic', 'off'].includes(savedArrowMode)
+      ? savedArrowMode : savedArrowMode === false ? 'off' : 'team';
     this.applyHudArrows();
     this.open = false;
     this.view = { cx: 128, cy: 128, scale: 12 }; // map screen: centre (blocks), pixels per block
@@ -954,7 +957,7 @@ export class Gta2Map {
     if (radarOn) this.drawMinimap(s, vp);
     // In team modes the native HUD arrows use fixed player-slot colours. Replace those with
     // canvas arrows so opponents use the same crew colours as their markers on the minimap.
-    const teamArrows = !!(this.coop && ['wars', 'teamffa'].includes(this.coop.mode) && this.hudArrowsOn);
+    const teamArrows = !!(this.coop && ['wars', 'teamffa'].includes(this.coop.mode) && this.hudArrowMode === 'team');
     const wp = vp && this.waypoint;
     const wpNear = !!(wp && Math.hypot(wp.x - s.x, wp.y - s.y) <= 50);
     const others = vp && this.coop ? this.otherPlayers().filter((o) => o.onMap) : [];
@@ -1351,18 +1354,23 @@ export class Gta2Map {
     saveJson(MINIMAP_KEY, on);
   }
 
-  setHudArrows(on) {
-    this.hudArrowsOn = on;
-    saveJson(HUD_ARROWS_KEY, on);
+  cycleHudArrows() {
+    const teamMode = this.coop && ['wars', 'teamffa'].includes(this.coop.mode);
+    if (teamMode) {
+      const modes = ['team', 'classic', 'off'];
+      this.hudArrowMode = modes[(modes.indexOf(this.hudArrowMode) + 1) % modes.length];
+    } else {
+      // Outside team modes the button remains a simple original-arrows on/off toggle.
+      this.hudArrowMode = this.hudArrowMode === 'off' ? 'classic' : 'off';
+    }
+    saveJson(HUD_ARROWS_KEY, this.hudArrowMode);
     this.applyHudArrows();
   }
 
-  /** Team modes: choose crew-coloured overlay arrows or the original GTA arrows. */
+  /** Select the native arrows or the crew-coloured overlay for team modes. */
   applyHudArrows() {
     const teamMode = this.coop && ['wars', 'teamffa'].includes(this.coop.mode);
-    // In team modes the toggle selects a style: on = crew-coloured overlay, off = original HUD arrows.
-    // Outside team modes it keeps its original show/hide behaviour.
-    const showNative = teamMode ? !this.hudArrowsOn : this.hudArrowsOn;
+    const showNative = this.hudArrowMode !== 'off' && (!teamMode || this.hudArrowMode === 'classic');
     this.Module.ccall('gta2_port_set_hud_arrows', null, ['number'], [showNative ? 1 : 0]);
   }
 }
