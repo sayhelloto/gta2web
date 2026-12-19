@@ -961,7 +961,7 @@ export class Gta2Map {
     // Enemy HUD arrows must not use the minimap's close-range filter: players can be
     // valid match participants even when they are outside the minimap/radar range.
     const arrowTargets = teamArrows && vp
-      ? this.coop.players().filter((p) => !p.me && p.inGame && !p.ally)
+      ? this.coop.players().filter((p) => !p.me && p.inGame)
       : [];
     const needed = !!vp && (wpNear || others.length > 0 || arrowTargets.length > 0 || (this.coop && this.showScores));
     if (this.overlay.hidden !== !needed) this.overlay.hidden = !needed;
@@ -1008,7 +1008,7 @@ export class Gta2Map {
       if (Math.hypot(dx, dy) < 0.001) continue;
       const angle = Math.atan2(dy, dx);
       ctx.save();
-      ctx.globalAlpha = 0.8;
+      ctx.globalAlpha = o.ally ? 0.4 : 0.8;
       this.drawArrow(ctx, cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius,
         angle, 10 * k, o.colour);
       ctx.restore();
