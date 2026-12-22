@@ -966,7 +966,8 @@ export class Gta2Map {
     const arrowTargets = teamArrows && vp
       ? this.coop.players().filter((p) => !p.me && p.inGame)
       : [];
-    const needed = !!vp && (wpNear || others.length > 0 || arrowTargets.length > 0 || (this.coop && this.showScores));
+    const teamFragScoreboard = !!(vp && this.coop && this.coop.mode === 'teamffa');
+    const needed = !!vp && (wpNear || others.length > 0 || arrowTargets.length > 0 || teamFragScoreboard || (this.coop && this.showScores));
     if (this.overlay.hidden !== !needed) this.overlay.hidden = !needed;
     if (!needed) return;
     const c = this.overlay;
@@ -976,6 +977,7 @@ export class Gta2Map {
     ctx.clearRect(0, 0, w, h);
     if (wpNear) this.drawWaypointOnView(ctx, s, wp, vp);
     if (this.coop) {
+      if (teamFragScoreboard) this.drawTeamFragMiniScoreboard(ctx, vp);
       if (teamArrows) this.drawTeamEnemyArrowsOnView(ctx, s, vp, arrowTargets);
       this.drawNamesOnView(ctx, s, vp);
       if (this.showScores) this.drawScoreboard(ctx, vp.x + vp.w / 2, vp.y + vp.h * 0.22, 'center');
@@ -1041,6 +1043,44 @@ export class Gta2Map {
     ctx.strokeText(name, x, y);
     ctx.fillStyle = colour;
     ctx.fillText(name, x, y);
+    ctx.restore();
+  }
+
+  /** Small live score strip for Frag-Game Teams, centred at the top of the game view. */
+  drawTeamFragMiniScoreboard(ctx, vp) {
+    const teams = this.coop.teamScores();
+    if (!teams.length) return;
+
+    // Compact two-line team chips keep names and frag counts readable on narrow screens.
+    const chipW = 62, gap = 4, pad = 7;
+    const fullWidth = pad * 2 + teams.length * chipW + Math.max(0, teams.length - 1) * gap;
+    const scale = Math.min(1, Math.max(0.5, (vp.w - 16) / fullWidth));
+    const width = fullWidth * scale, height = 36 * scale;
+    const left = vp.x + (vp.w - width) / 2, top = vp.y + 8;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(8,9,12,.82)';
+    ctx.fillRect(left, top, width, height);
+    ctx.strokeStyle = 'rgba(255,255,255,.2)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(left + 0.5, top + 0.5, width - 1, height - 1);
+
+    teams.forEach((team, i) => {
+      const x = left + (pad + i * (chipW + gap)) * scale;
+      const w = chipW * scale;
+      ctx.fillStyle = team.colour || '#eee';
+      ctx.fillRect(x + 5 * scale, top + 3 * scale, w - 10 * scale, 2 * scale);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#eee';
+      ctx.font = `600 ${9 * scale}px system-ui, sans-serif`;
+      ctx.fillText(team.name, x + w / 2, top + 13 * scale, w - 8 * scale);
+      ctx.fillStyle = team.colour || '#fff';
+      ctx.font = `bold ${12 * scale}px system-ui, sans-serif`;
+      const score = this.coop.killLimit > 0 ? `${team.kills}/${this.coop.killLimit}` : String(team.kills);
+      ctx.fillText(score, x + w / 2, top + 27 * scale, w - 6 * scale);
+    });
     ctx.restore();
   }
 
