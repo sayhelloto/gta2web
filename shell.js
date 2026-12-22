@@ -1045,6 +1045,19 @@ function coopView(Module, coop) {
         };
       });
     },
+    /** Compact team-only frag totals for the live in-game mini scoreboard. */
+    teamScores() {
+      const ps = view.players().filter((p) => p.inGame);
+      return crews.map((c, i) => {
+        const members = ps.filter((p) => p.crew === i);
+        return {
+          name: c.name,
+          colour: c.colour,
+          kills: members.reduce((n, p) => n + p.kills, 0),
+        };
+      }).sort((a, b) => b.kills - a.kills || a.name.localeCompare(b.name));
+    },
+    killLimit: coop.killLimit || 0,
     /** The scoreboard and the end-of-match results: {title, columns, rows: [{cells, colour, strong}]}. */
     standings() {
       const ps = view.players().filter((p) => p.inGame);
