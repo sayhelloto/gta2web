@@ -9,6 +9,7 @@ import { scoreboardKey } from './controls.js?v=2be7b4f9ff';
 const PX = 16;            // map image pixels per block (256 blocks -> 4096 px)
 const ROWS_PER_CHUNK = 8; // block rows rendered per step while building the image
 const MINIMAP_KEY = 'gta2-port-minimap';
+const HUD_ARROWS_KEY = 'gta2-port-hud-arrows';
 const ENEMY_RANGE = 24; // blocks: how close an enemy player must be to show on the map and radar
 const WAYPOINT_REACHED = 2; // blocks: this close, the waypoint is reached and goes
 const FX = 16384;         // Fix16: 1.0 block
@@ -123,6 +124,10 @@ export class Gta2Map {
     this.wp = null; // waypoint: this session only, cleared when a district loads
     try { localStorage.removeItem('gta2-port-waypoints'); } catch { /* storage unavailable */ } // older builds kept it
     this.minimapOn = loadJson(MINIMAP_KEY, true);
+    const savedArrowMode = loadJson(HUD_ARROWS_KEY, true);
+    // Migrate the former on/off setting: false was the old "Arrows off" option.
+    this.hudArrowMode = ['team', 'classic', 'off'].includes(savedArrowMode)
+      ? savedArrowMode : savedArrowMode === false ? 'off' : 'team';
     this.applyHudArrows();
     this.open = false;
     this.view = { cx: 128, cy: 128, scale: 12 }; // map screen: centre (blocks), pixels per block
@@ -950,11 +955,19 @@ export class Gta2Map {
     const radarOn = !!(vp && this.minimapOn && this.image);
     if (this.radar.hidden !== !radarOn) this.radar.hidden = !radarOn;
     if (radarOn) this.drawMinimap(s, vp);
-    // the rest only when there is something to show
+    // In team modes the native HUD arrows use fixed player-slot colours. Replace those with
+    // canvas arrows so opponents use the same crew colours as their markers on the minimap.
+    const teamArrows = !!(this.coop && ['wars', 'teamffa'].includes(this.coop.mode) && this.hudArrowMode === 'team');
     const wp = vp && this.waypoint;
     const wpNear = !!(wp && Math.hypot(wp.x - s.x, wp.y - s.y) <= 50);
     const others = vp && this.coop ? this.otherPlayers().filter((o) => o.onMap) : [];
-    const needed = !!vp && (wpNear || others.length > 0 || (this.coop && this.showScores));
+    // Enemy HUD arrows must not use the minimap's close-range filter: players can be
+    // valid match participants even when they are outside the minimap/radar range.
+    const arrowTargets = teamArrows && vp
+      ? this.coop.players().filter((p) => !p.me && p.inGame)
+      : [];
+    const teamFragScoreboard = !!(vp && this.coop && this.coop.mode === 'teamffa');
+    const needed = !!vp && (wpNear || others.length > 0 || arrowTargets.length > 0 || teamFragScoreboard || (this.coop && this.showScores));
     if (this.overlay.hidden !== !needed) this.overlay.hidden = !needed;
     if (!needed) return;
     const c = this.overlay;
@@ -964,6 +977,8 @@ export class Gta2Map {
     ctx.clearRect(0, 0, w, h);
     if (wpNear) this.drawWaypointOnView(ctx, s, wp, vp);
     if (this.coop) {
+      if (teamFragScoreboard) this.drawTeamFragMiniScoreboard(ctx, vp);
+      if (teamArrows) this.drawTeamEnemyArrowsOnView(ctx, s, vp, arrowTargets);
       this.drawNamesOnView(ctx, s, vp);
       if (this.showScores) this.drawScoreboard(ctx, vp.x + vp.w / 2, vp.y + vp.h * 0.22, 'center');
     }
@@ -980,6 +995,29 @@ export class Gta2Map {
     const me = this.last;
     return this.players.filter((p) => !p.me && p.inGame &&
       (p.ally || !me || !me.hasPlayer || Math.hypot(p.x - me.x, p.y - me.y) <= ENEMY_RANGE));
+  }
+
+  /** Team-coloured opponent arrows around the player's on-screen position. */
+  drawTeamEnemyArrowsOnView(ctx, s, vp, opponents) {
+    const k = vp.w / vp.refW;
+    // In a car the camera follows the vehicle, so the player is no longer at the
+    // viewport centre. Project the player with the same camera transform as the
+    // game view (and the name tags) so the arrows stay attached to the player.
+    const perBlock = (640 * s.zoom) / Math.max(1, s.camZ - s.z + 8);
+    const cx = vp.x + vp.w / 2 + (s.x - s.camX) * perBlock * k;
+    const cy = vp.y + vp.h / 2 + (s.y - s.camY) * perBlock * k;
+    const radius = 54 * k;
+    for (const o of opponents) {
+      // Direction is player-relative, independent of where the camera is looking.
+      const dx = o.x - s.x, dy = o.y - s.y;
+      if (Math.hypot(dx, dy) < 0.001) continue;
+      const angle = Math.atan2(dy, dx);
+      ctx.save();
+      ctx.globalAlpha = o.ally ? 0.3 : 0.8;
+      this.drawArrow(ctx, cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius,
+        angle, 10 * k, o.colour);
+      ctx.restore();
+    }
   }
 
   /** Co-op: each other player's name above them in the game view. */
@@ -1005,6 +1043,44 @@ export class Gta2Map {
     ctx.strokeText(name, x, y);
     ctx.fillStyle = colour;
     ctx.fillText(name, x, y);
+    ctx.restore();
+  }
+
+  /** Small live score strip for Frag-Game Teams, centred at the top of the game view. */
+  drawTeamFragMiniScoreboard(ctx, vp) {
+    const teams = this.coop.teamScores();
+    if (!teams.length) return;
+
+    // Compact two-line team chips keep names and frag counts readable on narrow screens.
+    const chipW = 62, gap = 4, pad = 7;
+    const fullWidth = pad * 2 + teams.length * chipW + Math.max(0, teams.length - 1) * gap;
+    const scale = Math.min(1, Math.max(0.5, (vp.w - 16) / fullWidth));
+    const width = fullWidth * scale, height = 36 * scale;
+    const left = vp.x + (vp.w - width) / 2, top = vp.y + 8;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(8,9,12,.82)';
+    ctx.fillRect(left, top, width, height);
+    ctx.strokeStyle = 'rgba(255,255,255,.2)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(left + 0.5, top + 0.5, width - 1, height - 1);
+
+    teams.forEach((team, i) => {
+      const x = left + (pad + i * (chipW + gap)) * scale;
+      const w = chipW * scale;
+      ctx.fillStyle = team.colour || '#eee';
+      ctx.fillRect(x + 5 * scale, top + 3 * scale, w - 10 * scale, 2 * scale);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#eee';
+      ctx.font = `600 ${9 * scale}px system-ui, sans-serif`;
+      ctx.fillText(team.name, x + w / 2, top + 13 * scale, w - 8 * scale);
+      ctx.fillStyle = team.colour || '#fff';
+      ctx.font = `bold ${12 * scale}px system-ui, sans-serif`;
+      const score = this.coop.killLimit > 0 ? `${team.kills}/${this.coop.killLimit}` : String(team.kills);
+      ctx.fillText(score, x + w / 2, top + 27 * scale, w - 6 * scale);
+    });
     ctx.restore();
   }
 
@@ -1316,11 +1392,25 @@ export class Gta2Map {
   setMinimap(on) {
     this.minimapOn = on;
     saveJson(MINIMAP_KEY, on);
+  }
+
+  cycleHudArrows() {
+    const teamMode = this.coop && ['wars', 'teamffa'].includes(this.coop.mode);
+    if (teamMode) {
+      const modes = ['team', 'classic', 'off'];
+      this.hudArrowMode = modes[(modes.indexOf(this.hudArrowMode) + 1) % modes.length];
+    } else {
+      // Outside team modes the button remains a simple original-arrows on/off toggle.
+      this.hudArrowMode = this.hudArrowMode === 'off' ? 'classic' : 'off';
+    }
+    saveJson(HUD_ARROWS_KEY, this.hudArrowMode);
     this.applyHudArrows();
   }
 
-  /** The game's own gang/mission arrows are drawn only while the minimap (which shows them) is off. */
+  /** Select the native arrows or the crew-coloured overlay for team modes. */
   applyHudArrows() {
-    this.Module.ccall('gta2_port_set_hud_arrows', null, ['number'], [this.minimapOn ? 0 : 1]);
+    const teamMode = this.coop && ['wars', 'teamffa'].includes(this.coop.mode);
+    const showNative = this.hudArrowMode !== 'off' && (!teamMode || this.hudArrowMode === 'classic');
+    this.Module.ccall('gta2_port_set_hud_arrows', null, ['number'], [showNative ? 1 : 0]);
   }
 }
